@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Locator, Page } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { mockUserDataDir } = vi.hoisted(() => ({
@@ -332,30 +332,199 @@ describe("PlaywrightUiDriver & CursorTelemetryCollector", () => {
 		});
 		expect(secondBox.waitFor).toHaveBeenCalledWith({ state: "visible", timeout: 25_000 });
 
-		const moveSamples = driver
-			.getTelemetrySamples()
-			.filter((sample) => sample.interactionType === "move");
+		const samples = driver.getTelemetrySamples();
+		const moveSamples = samples.filter((sample) => sample.interactionType === "move");
 
-		// First hover: instant jump (1 sample). Second hover over 300ms at 60 steps (~33ms throttle): ~9 samples.
-		expect(moveSamples.length).toBeGreaterThanOrEqual(8);
-		expect(moveSamples.length).toBeLessThanOrEqual(12);
-		expect(moveSamples[0]).toMatchObject({ cx: 0.05, cy: 0.1, cursorType: "arrow" });
+		// Both first hover (from viewport center) and second hover glide over 300ms at ~33ms throttle.
+		expect(moveSamples.length).toBeGreaterThanOrEqual(16);
+		expect(moveSamples.length).toBeLessThanOrEqual(24);
+		expect(moveSamples[0].cx).toBeLessThan(0.5);
+		expect(moveSamples[0].cy).toBeLessThan(0.5);
 		expect(moveSamples[moveSamples.length - 1]).toMatchObject({
 			cx: 0.95,
 			cy: 0.9,
 			cursorType: "arrow",
 		});
 
-		for (let i = 2; i < moveSamples.length - 1; i++) {
-			expect(moveSamples[i].timeMs - moveSamples[i - 1].timeMs).toBeGreaterThanOrEqual(33);
+		const secondHoverMoves = moveSamples.filter((sample) => sample.timeMs > 600);
+		for (let i = 1; i < secondHoverMoves.length - 1; i++) {
+			expect(
+				secondHoverMoves[i].timeMs - secondHoverMoves[i - 1].timeMs,
+			).toBeGreaterThanOrEqual(33);
 		}
 		expect(secondBox.dispatchEvent).toHaveBeenCalledWith("mouseover");
 		expect(secondBox.dispatchEvent).toHaveBeenCalledWith("mouseenter");
+
+		const hoverSamples = samples.filter((sample) => sample.interactionType === "hover");
+		expect(hoverSamples).toHaveLength(2);
+		expect(hoverSamples[0]).toMatchObject({
+			cx: 0.05,
+			cy: 0.1,
+			interactionType: "hover",
+			cursorType: "arrow",
+			targetBounds: { cx: 0.05, cy: 0.1, width: 0.1, height: 0.2 },
+		});
+		expect(hoverSamples[1]).toMatchObject({
+			cx: 0.95,
+			cy: 0.9,
+			interactionType: "hover",
+			cursorType: "arrow",
+			targetBounds: { cx: 0.95, cy: 0.9, width: 0.1, height: 0.2 },
+		});
 	});
 
-	it("emits move + click + mouseup with cursorType text on type and fill", async () => {
+	it("captures recordingStartedAtMs before goto(), emits t=0 anchor sample, and preserves goto delay in telemetry", async () => {
+		let clock = 1000;
+		const { page } = createMockPage({ viewport: { width: 1280, height: 720 } });
+		(page.goto as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+			clock += 500;
+		});
+
+		const mockContext = {
+			newPage: vi.fn().mockResolvedValue(page),
+			on: vi.fn(),
+			off: vi.fn(),
+			close: vi.fn().mockResolvedValue(undefined),
+		};
+		const mockBrowser = {
+			newContext: vi.fn().mockResolvedValue(mockContext),
+			close: vi.fn().mockResolvedValue(undefined),
+		};
+		vi.spyOn(chromium, "launch").mockResolvedValue(
+			mockBrowser as unknown as Awaited<ReturnType<typeof chromium.launch>>,
+		);
+
+		const driver = new PlaywrightUiDriver({
+			browserSettings: {
+				browser: "chromium",
+				executablePath: "/usr/bin/chromium",
+				url: "https://example.com/dashboard",
+				width: 1280,
+				height: 720,
+			},
+			now: () => clock,
+		});
+
+		await driver.launch();
+
+		expect(driver.getRecordingStartedAtMs()).toBe(1000);
+		expect(clock).toBe(1500);
+		expect(driver.getTelemetrySamples()).toEqual([
+			{
+				timeMs: 0,
+				cx: 0.5,
+				cy: 0.5,
+				interactionType: "move",
+				cursorType: "arrow",
+				cursorVisible: true,
+			},
+		]);
+
+		await driver.execute({
+			type: "ui",
+			action: "click",
+			target: { testId: "save-btn" },
+		});
+		const clickSample = driver
+			.getTelemetrySamples()
+			.find((sample) => sample.interactionType === "click");
+		expect(clickSample?.timeMs).toBeGreaterThanOrEqual(500);
+
+		await driver.close();
+	});
+
+	it("glides from viewport center on first hover, detects semantic pointer/text cursors, records targetBounds, and extends hoverEndMs", async () => {
+		let clock = 0;
+		const pointerBox = createMockLocator({ x: 100, y: 50, width: 200, height: 50 });
+		pointerBox.evaluate.mockResolvedValue("pointer");
+		const textBox = createMockLocator({ x: 600, y: 200, width: 300, height: 40 });
+		textBox.evaluate.mockResolvedValue("text");
+
+		const { page, mouseMove } = createMockPage({
+			viewport: { width: 1000, height: 500 },
+			locatorHandle: pointerBox,
+			onMouseMove: () => {
+				if (mouseMove.mock.calls.length > 1) {
+					clock += 200;
+				}
+			},
+		});
+		page.getByTestId = vi.fn((id: string) =>
+			id === "cta" ? pointerBox.locator : textBox.locator,
+		);
+
+		const driver = PlaywrightUiDriver.forExistingPage(page, { now: () => clock });
+		driver.startTelemetry(0);
+
+		await driver.execute({ type: "ui", action: "hover", target: { testId: "cta" } });
+		expect(mouseMove.mock.calls[0]).toEqual([500, 250]);
+		expect(mouseMove.mock.calls[1]).toEqual([200, 75, { steps: expect.any(Number) }]);
+
+		driver.extendLastHoverBy(1500);
+
+		await driver.execute({ type: "ui", action: "hover", target: { testId: "email" } });
+
+		const hoverSamples = driver
+			.getTelemetrySamples()
+			.filter((sample) => sample.interactionType === "hover");
+		expect(hoverSamples).toHaveLength(2);
+		expect(hoverSamples[0]).toEqual({
+			timeMs: 200,
+			cx: 0.2,
+			cy: 0.15,
+			interactionType: "hover",
+			cursorType: "pointer",
+			hoverEndMs: 1700,
+			targetBounds: { cx: 0.2, cy: 0.15, width: 0.2, height: 0.1 },
+		});
+		expect(hoverSamples[1]).toEqual({
+			timeMs: 400,
+			cx: 0.75,
+			cy: 0.44,
+			interactionType: "hover",
+			cursorType: "text",
+			hoverEndMs: 400,
+			targetBounds: { cx: 0.75, cy: 0.44, width: 0.3, height: 0.08 },
+		});
+	});
+
+	it("waits for visibility and scrolls before moving cursor on click", async () => {
+		const callOrder: string[] = [];
+		const handle = createMockLocator({ x: 100, y: 100, width: 80, height: 40 });
+		handle.waitFor.mockImplementation(async () => {
+			callOrder.push("waitFor");
+		});
+		handle.scrollIntoViewIfNeeded.mockImplementation(async () => {
+			callOrder.push("scroll");
+		});
+		handle.click.mockImplementation(async () => {
+			callOrder.push("click");
+		});
+
+		const { page, mouseMove } = createMockPage({
+			viewport: { width: 1000, height: 500 },
+			locatorHandle: handle,
+			onMouseMove: () => {
+				callOrder.push("mouseMove");
+			},
+		});
+
+		const driver = PlaywrightUiDriver.forExistingPage(page);
+		driver.startTelemetry(0);
+		await driver.execute({ type: "ui", action: "click", target: { testId: "btn" } });
+
+		expect(callOrder.indexOf("waitFor")).toBeLessThan(callOrder.indexOf("mouseMove"));
+		expect(callOrder.indexOf("scroll")).toBeLessThan(callOrder.indexOf("mouseMove"));
+		expect(callOrder.lastIndexOf("mouseMove")).toBeLessThan(callOrder.indexOf("click"));
+		expect(mouseMove).toHaveBeenCalled();
+	});
+
+	it("emits move + click + mouseup with cursorType text on type and fill before typing starts", async () => {
 		let clock = 100;
 		const handle = createMockLocator({ x: 400, y: 200, width: 200, height: 100 });
+		handle.pressSequentially.mockImplementation(async () => {
+			clock += 1200;
+		});
 		const { page } = createMockPage({
 			viewport: { width: 1000, height: 500 },
 			locatorHandle: handle,
@@ -372,7 +541,7 @@ describe("PlaywrightUiDriver & CursorTelemetryCollector", () => {
 			action: "type",
 			target: { label: "Email" },
 			value: "ada@example.com",
-			typeDelay: 0,
+			typeDelay: 80,
 		});
 		await driver.execute({
 			type: "ui",
@@ -393,6 +562,9 @@ describe("PlaywrightUiDriver & CursorTelemetryCollector", () => {
 			"click",
 			"mouseup",
 		]);
+		// Focus click releases mouseup after 35ms, before the 1200ms sequential typing runs.
+		expect(textSamples[2].timeMs - textSamples[1].timeMs).toBe(35);
+		expect(textSamples[3].timeMs).toBeGreaterThanOrEqual(textSamples[1].timeMs + 1200);
 	});
 
 	it("resolves macOS .app bundle executable for Electron apps", () => {

@@ -5,7 +5,11 @@ import {
 	getCursorStyleAsset,
 	getStatefulCursorAsset,
 } from "./cursorAssetRegistry";
-import { drawClickEffectOnCanvas } from "./cursorClickEffects";
+import {
+	drawClickEffectOnCanvas,
+	drawHoverHighlightOnCanvas,
+	projectHoverBoundsToViewport,
+} from "./cursorClickEffects";
 import { getCursorIdleAppearance, getCursorIdleOpacity } from "./cursorIdleVisibility";
 import { interpolateCursorPosition } from "./cursorPosition";
 import {
@@ -18,7 +22,7 @@ import {
 } from "./cursorRenderConfig";
 import { getCursorViewportScale } from "./cursorScale";
 import { type CursorViewportRect, projectCursorPositionToViewport } from "./cursorViewport";
-import { getCursorVisualState } from "./cursorVisualState";
+import { getActiveHoverState, getCursorVisualState } from "./cursorVisualState";
 import { SmoothedCursorState } from "./smoothedCursorState";
 import { getCursorStyleSizeMultiplier } from "./uploadedCursorAssets";
 
@@ -31,7 +35,8 @@ export function drawCursorOnCanvas(
 	config: CursorRenderConfig = DEFAULT_CURSOR_CONFIG,
 ): void {
 	if (samples.length === 0 || viewport.width <= 0 || viewport.height <= 0) return;
-	const idleOpacity = getCursorIdleOpacity(samples, timeMs, config.idleHide);
+	const rawSamples = samples;
+	const idleOpacity = getCursorIdleOpacity(rawSamples, timeMs, config.idleHide);
 
 	samples = prepareCinematicCursorTelemetry(samples, config.smoothingFactor, config.springTuning);
 	const target = interpolateCursorPosition(samples, timeMs);
@@ -96,8 +101,19 @@ export function drawCursorOnCanvas(
 		clickEffectPx = px;
 		clickEffectPy = py;
 	}
+	const activeHover = getActiveHoverState(rawSamples, timeMs);
 	ctx.save();
 	if (idleBlur) ctx.filter = idleBlur;
+	if (activeHover) {
+		const hoverRect = projectHoverBoundsToViewport(activeHover.sample.targetBounds, viewport);
+		drawHoverHighlightOnCanvas(
+			ctx,
+			hoverRect,
+			{ x: px, y: py },
+			effectHeight,
+			activeHover.alpha * idleOpacity,
+		);
+	}
 	drawClickEffectOnCanvas(
 		ctx,
 		config.clickEffect,

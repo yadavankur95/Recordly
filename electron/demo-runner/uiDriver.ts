@@ -38,6 +38,21 @@ export interface UiDriverOptions {
 	now?: () => number;
 }
 
+export interface CursorTargetBounds {
+	cx: number;
+	cy: number;
+	width: number;
+	height: number;
+}
+
+export type DemoCursorInteractionType = CursorInteractionType | "hover";
+
+export type DemoCursorTelemetryPoint = Omit<CursorTelemetryPoint, "interactionType"> & {
+	interactionType?: DemoCursorInteractionType;
+	hoverEndMs?: number;
+	targetBounds?: CursorTargetBounds;
+};
+
 export interface UiDriver {
 	launch(options?: UiDriverLaunchOptions): Promise<void>;
 	close(): Promise<void>;
@@ -45,7 +60,9 @@ export interface UiDriver {
 	execute(step: UiStep, stepLabel?: string): Promise<void>;
 	resetMousePosition(): void;
 	startTelemetry(startedAtMs?: number): void;
-	getTelemetrySamples(): CursorTelemetryPoint[];
+	getRecordingStartedAtMs(): number | null;
+	extendLastHoverBy?(extraMs: number): void;
+	getTelemetrySamples(): DemoCursorTelemetryPoint[];
 }
 
 /** Mouse steps for the first hover in a run (instant jump). */
@@ -113,9 +130,10 @@ function toClickInteractionType(
  * recording start timestamp for Recordly's cursor overlay and auto-zoom pipeline.
  */
 export class CursorTelemetryCollector {
-	private samples: CursorTelemetryPoint[] = [];
+	private samples: DemoCursorTelemetryPoint[] = [];
 	private startedAtMs: number | null = null;
 	private lastMoveSampleAtMs = Number.NEGATIVE_INFINITY;
+	private lastHoverIndex: number | null = null;
 	private readonly customNow?: () => number;
 	private useWallClock = false;
 
@@ -133,6 +151,7 @@ export class CursorTelemetryCollector {
 	start(startedAtMs?: number): void {
 		this.samples = [];
 		this.lastMoveSampleAtMs = Number.NEGATIVE_INFINITY;
+		this.lastHoverIndex = null;
 		if (startedAtMs !== undefined) {
 			this.useWallClock = !this.customNow && startedAtMs > 1e11 && performance.now() < 1e9;
 			this.startedAtMs = startedAtMs;
@@ -149,8 +168,11 @@ export class CursorTelemetryCollector {
 		return Math.max(0, Math.round(this.readClock() - this.startedAtMs));
 	}
 
-	getSamples(): CursorTelemetryPoint[] {
-		return [...this.samples];
+	getSamples(): DemoCursorTelemetryPoint[] {
+		return this.samples.map((sample) => ({
+			...sample,
+			...(sample.targetBounds ? { targetBounds: { ...sample.targetBounds } } : {}),
+		}));
 	}
 
 	recordMove(
@@ -159,6 +181,7 @@ export class CursorTelemetryCollector {
 		viewport: ViewportDimensions,
 		cursorType: CursorVisualType = "arrow",
 		timeMs = this.nowElapsedMs(),
+		cursorVisible?: boolean,
 	): void {
 		const { cx, cy } = normalizeCoords(x, y, viewport);
 		const normalizedTime = Math.max(0, Math.round(timeMs));
@@ -168,6 +191,7 @@ export class CursorTelemetryCollector {
 			cy,
 			interactionType: "move",
 			cursorType,
+			...(cursorVisible !== undefined ? { cursorVisible } : {}),
 		});
 		this.lastMoveSampleAtMs = normalizedTime;
 	}
@@ -182,7 +206,7 @@ export class CursorTelemetryCollector {
 		cursorType: CursorVisualType = "arrow",
 	): void {
 		const totalSteps = Math.max(1, Math.round(steps));
-		if (!from || totalSteps <= 1) {
+		if (!from || totalSteps <= 1 || Math.hypot(to.x - from.x, to.y - from.y) < 0.5) {
 			this.recordMove(to.x, to.y, viewport, cursorType, endMs);
 			return;
 		}
@@ -204,20 +228,44 @@ export class CursorTelemetryCollector {
 		x: number;
 		y: number;
 		viewport: ViewportDimensions;
-		interactionType: CursorInteractionType;
+		interactionType: DemoCursorInteractionType;
 		mouseButton?: 1 | 2 | 3;
 		cursorType?: CursorVisualType;
 		timeMs?: number;
+		hoverEndMs?: number;
+		targetBounds?: CursorTargetBounds;
+		cursorVisible?: boolean;
 	}): void {
 		const { cx, cy } = normalizeCoords(params.x, params.y, params.viewport);
-		this.samples.push({
+		const sample: DemoCursorTelemetryPoint = {
 			timeMs: Math.max(0, Math.round(params.timeMs ?? this.nowElapsedMs())),
 			cx,
 			cy,
 			interactionType: params.interactionType,
 			...(params.mouseButton !== undefined ? { mouseButton: params.mouseButton } : {}),
 			...(params.cursorType !== undefined ? { cursorType: params.cursorType } : {}),
-		});
+			...(params.hoverEndMs !== undefined
+				? { hoverEndMs: Math.max(0, Math.round(params.hoverEndMs)) }
+				: {}),
+			...(params.targetBounds !== undefined ? { targetBounds: params.targetBounds } : {}),
+			...(params.cursorVisible !== undefined ? { cursorVisible: params.cursorVisible } : {}),
+		};
+		this.samples.push(sample);
+		if (params.interactionType === "hover") {
+			this.lastHoverIndex = this.samples.length - 1;
+		}
+	}
+
+	extendLastHoverBy(extraMs: number): void {
+		if (!Number.isFinite(extraMs) || extraMs <= 0 || this.lastHoverIndex === null) {
+			return;
+		}
+		const sample = this.samples[this.lastHoverIndex];
+		if (!sample || sample.interactionType !== "hover") {
+			return;
+		}
+		const baseEndMs = sample.hoverEndMs ?? sample.timeMs;
+		sample.hoverEndMs = Math.max(sample.timeMs, Math.round(baseEndMs + extraMs));
 	}
 }
 
@@ -429,6 +477,8 @@ export class PlaywrightUiDriver implements UiDriver {
 	private externalPage = false;
 	private lastMouseX: number | null = null;
 	private lastMouseY: number | null = null;
+	private recordingStartedAtMs: number | null = null;
+	private readonly now: () => number;
 	private readonly telemetry: CursorTelemetryCollector;
 
 	private readonly onContextPage = (newPage: Page): void => {
@@ -457,7 +507,8 @@ export class PlaywrightUiDriver implements UiDriver {
 		this.electronSettings = settings.electron ?? {};
 		this.typeDelay = settings.typeDelay ?? DEFAULT_TYPE_DELAY_MS;
 		this.logger = options.logger;
-		this.telemetry = new CursorTelemetryCollector(options.now);
+		this.now = options.now ?? (() => performance.now());
+		this.telemetry = new CursorTelemetryCollector(this.now);
 	}
 
 	/**
@@ -479,8 +530,29 @@ export class PlaywrightUiDriver implements UiDriver {
 		this.telemetry.start(startedAtMs);
 	}
 
-	getTelemetrySamples(): CursorTelemetryPoint[] {
+	getRecordingStartedAtMs(): number | null {
+		return this.recordingStartedAtMs;
+	}
+
+	extendLastHoverBy(extraMs: number): void {
+		this.telemetry.extendLastHoverBy(extraMs);
+	}
+
+	getTelemetrySamples(): DemoCursorTelemetryPoint[] {
 		return this.telemetry.getSamples();
+	}
+
+	private initRecordingTelemetry(): void {
+		this.recordingStartedAtMs = this.now();
+		this.telemetry.start(this.recordingStartedAtMs);
+		this.telemetry.recordMove(
+			this.width / 2,
+			this.height / 2,
+			{ width: this.width, height: this.height },
+			"arrow",
+			0,
+			true,
+		);
 	}
 
 	private trackPage(page: Page): void {
@@ -559,6 +631,7 @@ export class PlaywrightUiDriver implements UiDriver {
 		const initialPage = await this.context.newPage();
 		this.trackPage(initialPage);
 		this.attachPopupTracking(this.context);
+		this.initRecordingTelemetry();
 
 		if (this.url) {
 			await this.getPage().goto(this.url, { waitUntil: "domcontentloaded" });
@@ -583,6 +656,7 @@ export class PlaywrightUiDriver implements UiDriver {
 		const firstPage = await this.electronApp.firstWindow();
 		this.trackPage(firstPage);
 		this.attachPopupTracking(this.context);
+		this.initRecordingTelemetry();
 
 		this.electronApp.on("window", (windowPage) => {
 			this.trackPage(windowPage);
@@ -743,13 +817,30 @@ export class PlaywrightUiDriver implements UiDriver {
 		return resolveLocatorWithFallback(page, step.target);
 	}
 
+	private async prepareLocatorForPointer(
+		locator: Locator,
+		timeoutSeconds?: number,
+	): Promise<void> {
+		if (typeof locator.waitFor === "function") {
+			await locator.waitFor({
+				state: "visible",
+				...(timeoutSeconds ? { timeout: timeoutSeconds * 1000 } : {}),
+			});
+		}
+		if (typeof locator.scrollIntoViewIfNeeded === "function") {
+			await locator.scrollIntoViewIfNeeded();
+		}
+	}
+
 	private async click(page: Page, step: UiStep): Promise<void> {
 		const locator = await this.resolveStepLocator(page, step);
+		await this.prepareLocatorForPointer(locator, step.timeout);
 		const center = await this.moveCursorToLocator(page, locator, undefined, "pointer");
 		const button = step.button ?? "left";
 		const viewport = this.resolveViewport(page);
 		const mouseButton = toMouseButton(button);
 		const interactionType = toClickInteractionType(button, false);
+		const clickTimeMs = this.telemetry.nowElapsedMs();
 
 		if (center) {
 			this.telemetry.recordInteraction({
@@ -759,6 +850,7 @@ export class PlaywrightUiDriver implements UiDriver {
 				interactionType,
 				mouseButton,
 				cursorType: "pointer",
+				timeMs: clickTimeMs,
 			});
 		}
 
@@ -772,17 +864,20 @@ export class PlaywrightUiDriver implements UiDriver {
 				interactionType: "mouseup",
 				mouseButton,
 				cursorType: "pointer",
+				timeMs: Math.max(clickTimeMs + 30, this.telemetry.nowElapsedMs()),
 			});
 		}
 	}
 
 	private async doubleClick(page: Page, step: UiStep): Promise<void> {
 		const locator = await this.resolveStepLocator(page, step);
+		await this.prepareLocatorForPointer(locator, step.timeout);
 		const center = await this.moveCursorToLocator(page, locator, undefined, "pointer");
 		const button = step.button ?? "left";
 		const viewport = this.resolveViewport(page);
 		const mouseButton = toMouseButton(button);
 		const interactionType = toClickInteractionType(button, true);
+		const clickTimeMs = this.telemetry.nowElapsedMs();
 
 		if (center) {
 			this.telemetry.recordInteraction({
@@ -792,6 +887,7 @@ export class PlaywrightUiDriver implements UiDriver {
 				interactionType,
 				mouseButton,
 				cursorType: "pointer",
+				timeMs: clickTimeMs,
 			});
 		}
 
@@ -805,13 +901,14 @@ export class PlaywrightUiDriver implements UiDriver {
 				interactionType: "mouseup",
 				mouseButton,
 				cursorType: "pointer",
+				timeMs: Math.max(clickTimeMs + 30, this.telemetry.nowElapsedMs()),
 			});
 		}
 	}
 
 	private async hover(page: Page, step: UiStep): Promise<void> {
 		const locator = await this.resolveStepLocator(page, step);
-		await this.smoothHover(page, locator, undefined, "arrow", step.timeout);
+		await this.smoothHover(page, locator, undefined, undefined, step.timeout);
 	}
 
 	private async scroll(page: Page, step: UiStep): Promise<void> {
@@ -923,11 +1020,13 @@ export class PlaywrightUiDriver implements UiDriver {
 
 	private async type(page: Page, step: UiStep): Promise<void> {
 		const locator = await this.resolveStepLocator(page, step);
+		await this.prepareLocatorForPointer(locator, step.timeout);
 		const delay = step.typeDelay ?? this.typeDelay;
 		const center = await this.moveCursorToLocator(page, locator, undefined, "text");
 		const viewport = this.resolveViewport(page);
 
 		if (center) {
+			const clickTimeMs = this.telemetry.nowElapsedMs();
 			this.telemetry.recordInteraction({
 				x: center.x,
 				y: center.y,
@@ -935,29 +1034,30 @@ export class PlaywrightUiDriver implements UiDriver {
 				interactionType: "click",
 				mouseButton: 1,
 				cursorType: "text",
+				timeMs: clickTimeMs,
+			});
+			this.telemetry.recordInteraction({
+				x: center.x,
+				y: center.y,
+				viewport,
+				interactionType: "mouseup",
+				mouseButton: 1,
+				cursorType: "text",
+				timeMs: clickTimeMs + 35,
 			});
 		}
 
 		await humanType(locator, step.value ?? "", delay, step.clear);
-
-		if (center) {
-			this.telemetry.recordInteraction({
-				x: center.x,
-				y: center.y,
-				viewport,
-				interactionType: "mouseup",
-				mouseButton: 1,
-				cursorType: "text",
-			});
-		}
 	}
 
 	private async fill(page: Page, step: UiStep): Promise<void> {
 		const locator = await this.resolveStepLocator(page, step);
+		await this.prepareLocatorForPointer(locator, step.timeout);
 		const center = await this.moveCursorToLocator(page, locator, undefined, "text");
 		const viewport = this.resolveViewport(page);
 
 		if (center) {
+			const clickTimeMs = this.telemetry.nowElapsedMs();
 			this.telemetry.recordInteraction({
 				x: center.x,
 				y: center.y,
@@ -965,12 +1065,8 @@ export class PlaywrightUiDriver implements UiDriver {
 				interactionType: "click",
 				mouseButton: 1,
 				cursorType: "text",
+				timeMs: clickTimeMs,
 			});
-		}
-
-		await locator.fill(step.value ?? "");
-
-		if (center) {
 			this.telemetry.recordInteraction({
 				x: center.x,
 				y: center.y,
@@ -978,8 +1074,11 @@ export class PlaywrightUiDriver implements UiDriver {
 				interactionType: "mouseup",
 				mouseButton: 1,
 				cursorType: "text",
+				timeMs: clickTimeMs + 35,
 			});
 		}
+
+		await locator.fill(step.value ?? "");
 	}
 
 	private async select(page: Page, step: UiStep): Promise<void> {
@@ -1004,10 +1103,16 @@ export class PlaywrightUiDriver implements UiDriver {
 		steps = SMOOTH_HOVER_STEPS,
 		cursorType: CursorVisualType = "arrow",
 	): Promise<void> {
-		const start =
-			this.lastMouseX !== null && this.lastMouseY !== null
-				? { x: this.lastMouseX, y: this.lastMouseY }
-				: null;
+		const viewport = this.resolveViewport(page);
+		const wasUnpositioned = this.lastMouseX === null || this.lastMouseY === null;
+		const start = wasUnpositioned
+			? { x: viewport.width / 2, y: viewport.height / 2 }
+			: { x: this.lastMouseX as number, y: this.lastMouseY as number };
+
+		if (wasUnpositioned && typeof page.mouse?.move === "function") {
+			await page.mouse.move(start.x, start.y);
+		}
+
 		const startMs = this.telemetry.nowElapsedMs();
 
 		if (typeof page.mouse?.move === "function") {
@@ -1024,7 +1129,7 @@ export class PlaywrightUiDriver implements UiDriver {
 			steps,
 			startMs,
 			endMs,
-			this.resolveViewport(page),
+			viewport,
 			cursorType,
 		);
 	}
@@ -1034,7 +1139,11 @@ export class PlaywrightUiDriver implements UiDriver {
 		locator: Locator,
 		steps?: number,
 		cursorType: CursorVisualType = "arrow",
-	): Promise<{ x: number; y: number } | null> {
+	): Promise<{
+		x: number;
+		y: number;
+		box: { x: number; y: number; width: number; height: number };
+	} | null> {
 		if (typeof locator.scrollIntoViewIfNeeded === "function") {
 			await locator.scrollIntoViewIfNeeded();
 		}
@@ -1046,33 +1155,111 @@ export class PlaywrightUiDriver implements UiDriver {
 
 		const targetX = box.x + box.width / 2;
 		const targetY = box.y + box.height / 2;
-		const moveSteps =
-			steps ?? (this.lastMouseX === null ? INSTANT_HOVER_STEPS : SMOOTH_HOVER_STEPS);
+		const moveSteps = steps ?? SMOOTH_HOVER_STEPS;
 
 		await this.smoothMoveMouse(page, targetX, targetY, moveSteps, cursorType);
-		return { x: targetX, y: targetY };
+		return { x: targetX, y: targetY, box };
+	}
+
+	private async resolveHoverCursorType(locator: Locator): Promise<CursorVisualType> {
+		if (typeof locator.evaluate !== "function") {
+			return "arrow";
+		}
+		try {
+			const resolved = await locator.evaluate((element) => {
+				const el = element as HTMLElement;
+				const tag = el.tagName?.toLowerCase() ?? "";
+				if (tag === "textarea" || el.isContentEditable) {
+					return "text";
+				}
+				if (tag === "input") {
+					const inputType = ((el as HTMLInputElement).type || "text").toLowerCase();
+					const nonTextTypes = new Set([
+						"button",
+						"submit",
+						"reset",
+						"checkbox",
+						"radio",
+						"range",
+						"color",
+						"file",
+						"image",
+						"hidden",
+					]);
+					return nonTextTypes.has(inputType) ? "pointer" : "text";
+				}
+				if (
+					tag === "a" ||
+					tag === "button" ||
+					tag === "select" ||
+					el.closest?.(
+						'a, button, [role="button"], [role="link"], [role="tab"], [role="menuitem"], select',
+					)
+				) {
+					return "pointer";
+				}
+				const computedCursor =
+					typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+						? window.getComputedStyle(el).cursor
+						: "";
+				if (computedCursor === "pointer") {
+					return "pointer";
+				}
+				if (computedCursor === "text") {
+					return "text";
+				}
+				return "arrow";
+			});
+			return resolved === "text" || resolved === "pointer" ? resolved : "arrow";
+		} catch {
+			return "arrow";
+		}
 	}
 
 	private async smoothHover(
 		page: Page,
 		locator: Locator,
 		steps?: number,
-		cursorType: CursorVisualType = "arrow",
+		cursorType?: CursorVisualType,
 		timeoutSeconds?: number,
+		pauseAfterMs = 0,
 	): Promise<void> {
 		await locator.waitFor({
 			state: "visible",
 			timeout: timeoutSeconds ? timeoutSeconds * 1000 : 15_000,
 		});
+		if (typeof locator.scrollIntoViewIfNeeded === "function") {
+			await locator.scrollIntoViewIfNeeded();
+		}
 
-		const center = await this.moveCursorToLocator(page, locator, steps, cursorType);
-		if (!center) {
+		const resolvedCursorType = cursorType ?? (await this.resolveHoverCursorType(locator));
+		const moved = await this.moveCursorToLocator(page, locator, steps, resolvedCursorType);
+		if (!moved) {
 			throw new Error("hover: element not visible or has no bounding box");
 		}
 
 		// Trigger the element's native :hover / mouseenter so app tooltips/styles appear.
 		await locator.dispatchEvent("mouseover");
 		await locator.dispatchEvent("mouseenter");
+
+		const viewport = this.resolveViewport(page);
+		const arrivalMs = this.telemetry.nowElapsedMs();
+		const { cx, cy } = normalizeCoords(moved.x, moved.y, viewport);
+		this.telemetry.recordInteraction({
+			x: moved.x,
+			y: moved.y,
+			viewport,
+			interactionType: "hover",
+			cursorType: resolvedCursorType,
+			timeMs: arrivalMs,
+			hoverEndMs: arrivalMs + Math.max(0, Math.round(pauseAfterMs)),
+			targetBounds: {
+				cx,
+				cy,
+				width: viewport.width > 0 ? clampUnit(moved.box.width / viewport.width) : 0,
+				height: viewport.height > 0 ? clampUnit(moved.box.height / viewport.height) : 0,
+			},
+		});
 	}
 
 	private async waitForCondition(

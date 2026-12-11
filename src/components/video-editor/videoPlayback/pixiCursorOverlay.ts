@@ -1,4 +1,4 @@
-import { Container, Sprite } from "pixi.js";
+import { Container, Graphics, Sprite } from "pixi.js";
 import {
 	type CursorClickEffectStyle,
 	type CursorStyle,
@@ -11,7 +11,11 @@ import {
 	getCursorStyleAsset,
 	getStatefulCursorAsset,
 } from "./cursorAssetRegistry";
-import { drawClickEffectGraphics } from "./cursorClickEffects";
+import {
+	drawClickEffectGraphics,
+	drawHoverHighlightGraphics,
+	projectHoverBoundsToViewport,
+} from "./cursorClickEffects";
 import {
 	type CursorIdleHideSettings,
 	getCursorIdleAppearance,
@@ -41,7 +45,7 @@ import {
 import { getCursorViewportScale } from "./cursorScale";
 import { computeCursorSwayRotation } from "./cursorSway";
 import { type CursorViewportRect, projectCursorPositionToViewport } from "./cursorViewport";
-import { getCursorVisualState } from "./cursorVisualState";
+import { getActiveHoverState, getCursorVisualState } from "./cursorVisualState";
 import { computeCursorFrameBlur } from "./frameMotionSample";
 import {
 	type CursorSpringTuning,
@@ -55,6 +59,7 @@ import { computeDirectionalMotionBlur } from "./zoomTransform";
 
 export class PixiCursorOverlay {
 	private readonly visuals: CursorOverlayVisuals;
+	private readonly hoverHighlightGraphics = new Graphics();
 	public readonly container: Container;
 	private state: SmoothedCursorState;
 	private config: CursorRenderConfig;
@@ -77,6 +82,7 @@ export class PixiCursorOverlay {
 		this.state = new SmoothedCursorState(this.config);
 		this.visuals = createCursorOverlayVisuals();
 		this.container = this.visuals.container;
+		this.visuals.container.addChildAt(this.hoverHighlightGraphics, 0);
 
 		this.setMotionBlur(this.config.motionBlur);
 		this.setStyle(this.config.style);
@@ -188,6 +194,7 @@ export class PixiCursorOverlay {
 		if (samples.length === 0 || viewport.width <= 0 || viewport.height <= 0) {
 			this.visuals.container.visible = false;
 			this.cursorVisible = false;
+			this.hoverHighlightGraphics.clear();
 			this.visuals.clickRingGraphics.clear();
 			this.lastRenderedPoint = null;
 			this.lastRenderedTimeMs = null;
@@ -255,6 +262,7 @@ export class PixiCursorOverlay {
 		if (!shouldShowCursorSprite && !shouldDrawClickEffect) {
 			this.visuals.container.visible = false;
 			this.cursorVisible = false;
+			this.hoverHighlightGraphics.clear();
 			this.visuals.clickRingGraphics.clear();
 			this.visuals.customCursorShadowSprite.visible = false;
 			this.visuals.customCursorSprite.visible = false;
@@ -326,6 +334,23 @@ export class PixiCursorOverlay {
 		idleBlur.enabled = idle.blurPx > 0;
 		if (idleBlur.enabled) idleBlur.strength = idle.blurPx;
 		const swayRotation = this.updateCursorSway(px, py, timeMs, shouldFreezeCursorMotion);
+
+		const activeHover = shouldShowCursorSprite ? getActiveHoverState(rawSamples, timeMs) : null;
+		if (activeHover) {
+			const hoverRect = projectHoverBoundsToViewport(
+				activeHover.sample.targetBounds,
+				viewport,
+			);
+			drawHoverHighlightGraphics(
+				this.hoverHighlightGraphics,
+				hoverRect,
+				{ x: px, y: py },
+				scaledH,
+				activeHover.alpha,
+			);
+		} else {
+			this.hoverHighlightGraphics.clear();
+		}
 
 		if (isPressed && this.config.clickEffect !== "burst") {
 			clickEffectPx = px;
@@ -515,6 +540,7 @@ export class PixiCursorOverlay {
 
 	reset(): void {
 		this.state.reset();
+		this.hoverHighlightGraphics.clear();
 		this.visuals.clickRingGraphics.clear();
 		this.cursorVisible = false;
 		for (const shadowSprite of Object.values(this.visuals.cursorShadowSprites)) {
@@ -539,6 +565,7 @@ export class PixiCursorOverlay {
 	}
 
 	destroy(): void {
+		this.hoverHighlightGraphics.destroy();
 		this.visuals.clickRingGraphics.destroy();
 		this.visuals.customCursorShadowFilter.destroy();
 		for (const shadowFilter of Object.values(this.visuals.cursorShadowFilters)) {

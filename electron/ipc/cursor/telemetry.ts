@@ -53,6 +53,25 @@ export function normalizeCursorTelemetrySamples(rawSamples: unknown): CursorTele
 		.filter((sample: unknown) => Boolean(sample && typeof sample === "object"))
 		.map((sample: unknown) => {
 			const point = sample as Partial<CursorTelemetryPoint>;
+			const rawBounds = point.targetBounds;
+			const targetBounds =
+				rawBounds &&
+				typeof rawBounds === "object" &&
+				typeof rawBounds.cx === "number" &&
+				Number.isFinite(rawBounds.cx) &&
+				typeof rawBounds.cy === "number" &&
+				Number.isFinite(rawBounds.cy) &&
+				typeof rawBounds.width === "number" &&
+				Number.isFinite(rawBounds.width) &&
+				typeof rawBounds.height === "number" &&
+				Number.isFinite(rawBounds.height)
+					? {
+							cx: clamp(rawBounds.cx, 0, 1),
+							cy: clamp(rawBounds.cy, 0, 1),
+							width: clamp(rawBounds.width, 0, 1),
+							height: clamp(rawBounds.height, 0, 1),
+						}
+					: undefined;
 			return {
 				timeMs:
 					typeof point.timeMs === "number" && Number.isFinite(point.timeMs)
@@ -72,6 +91,7 @@ export function normalizeCursorTelemetrySamples(rawSamples: unknown): CursorTele
 					point.interactionType === "right-click" ||
 					point.interactionType === "middle-click" ||
 					point.interactionType === "move" ||
+					point.interactionType === "hover" ||
 					point.interactionType === "mouseup" ||
 					point.interactionType === "manual-zoom"
 						? point.interactionType
@@ -83,6 +103,12 @@ export function normalizeCursorTelemetrySamples(rawSamples: unknown): CursorTele
 				...(typeof point.cursorVisible === "boolean"
 					? { cursorVisible: point.cursorVisible }
 					: {}),
+				...(typeof point.hoverEndMs === "number" &&
+				Number.isFinite(point.hoverEndMs) &&
+				point.hoverEndMs >= 0
+					? { hoverEndMs: point.hoverEndMs }
+					: {}),
+				...(targetBounds ? { targetBounds } : {}),
 			};
 		})
 		.sort((a, b) => a.timeMs - b.timeMs);

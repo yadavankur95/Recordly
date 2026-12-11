@@ -29,6 +29,7 @@ export interface CursorTelemetryPoint {
 	pressure?: number;
 	interactionType?:
 		| "move"
+		| "hover"
 		| "click"
 		| "double-click"
 		| "right-click"
@@ -37,6 +38,8 @@ export interface CursorTelemetryPoint {
 	/** Button whose down/up transition this sample records. */
 	mouseButton?: 1 | 2 | 3;
 	cursorType?: CursorVisualType;
+	hoverEndMs?: number;
+	targetBounds?: { cx: number; cy: number; width: number; height: number };
 }
 
 export interface CursorVisualSettings {

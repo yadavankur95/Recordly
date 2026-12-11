@@ -39,7 +39,7 @@ import type {
 import { AUTH_STAGE_NAME, DEFAULT_AUTH_PREAMBLE, type UiStep } from "../schema";
 import { TerminalRecorder } from "../terminalRecorder";
 import type { KokoroStatus } from "../tts/kokoro";
-import type { UiDriver } from "../uiDriver";
+import type { DemoCursorTelemetryPoint, UiDriver } from "../uiDriver";
 import { loadDemoYaml } from "../yamlLoader";
 import { serializeDemo } from "../yamlSerializer";
 
@@ -158,10 +158,19 @@ describe("orchestrator", () => {
 			expect(blocks[2].steps).toHaveLength(1);
 		});
 
-		it("slices and shifts cursor telemetry samples into [0..duration]", () => {
-			const samples: CursorTelemetryPoint[] = [
+		it("slices and shifts cursor telemetry samples into [0..duration], preserving hover, targetBounds, and shifted hoverEndMs", () => {
+			const samples: DemoCursorTelemetryPoint[] = [
 				{ timeMs: 200, cx: 0.1, cy: 0.1, interactionType: "move" },
 				{ timeMs: 2500, cx: 0.5, cy: 0.5, interactionType: "click", mouseButton: 1 },
+				{
+					timeMs: 2800,
+					cx: 0.4,
+					cy: 0.6,
+					interactionType: "hover",
+					cursorType: "pointer",
+					hoverEndMs: 4200,
+					targetBounds: { cx: 0.4, cy: 0.6, width: 0.2, height: 0.1 },
+				},
 				{ timeMs: 3200, cx: 0.6, cy: 0.6, interactionType: "mouseup", mouseButton: 1 },
 				{ timeMs: 5000, cx: 0.9, cy: 0.9, interactionType: "move" },
 			];
@@ -169,6 +178,15 @@ describe("orchestrator", () => {
 			const sliced = sliceCursorSamplesForRange(samples, 2000, 4000);
 			expect(sliced).toEqual([
 				{ timeMs: 500, cx: 0.5, cy: 0.5, interactionType: "click", mouseButton: 1 },
+				{
+					timeMs: 800,
+					cx: 0.4,
+					cy: 0.6,
+					interactionType: "hover",
+					cursorType: "pointer",
+					hoverEndMs: 2000,
+					targetBounds: { cx: 0.4, cy: 0.6, width: 0.2, height: 0.1 },
+				},
 				{ timeMs: 1200, cx: 0.6, cy: 0.6, interactionType: "mouseup", mouseButton: 1 },
 			]);
 		});
@@ -404,6 +422,7 @@ describe("orchestrator", () => {
 				startTelemetry: vi.fn((startedAt?: number) => {
 					telemetryOrigin = startedAt ?? clock;
 				}),
+				getRecordingStartedAtMs: () => null,
 				getTelemetrySamples: () => [...telemetrySamples],
 			};
 
@@ -624,6 +643,7 @@ describe("orchestrator", () => {
 				execute: vi.fn(async () => undefined),
 				resetMousePosition: vi.fn(),
 				startTelemetry: vi.fn(),
+				getRecordingStartedAtMs: () => null,
 				getTelemetrySamples: () => [],
 			};
 
@@ -698,6 +718,7 @@ describe("orchestrator", () => {
 				}),
 				resetMousePosition: vi.fn(),
 				startTelemetry: vi.fn(),
+				getRecordingStartedAtMs: () => null,
 				getTelemetrySamples: () => [],
 			};
 
@@ -763,6 +784,7 @@ describe("orchestrator", () => {
 				}),
 				resetMousePosition: vi.fn(),
 				startTelemetry: vi.fn(),
+				getRecordingStartedAtMs: () => null,
 				getTelemetrySamples: () => [],
 			};
 
@@ -824,6 +846,130 @@ describe("orchestrator", () => {
 					},
 				}),
 			).rejects.toThrow(/exit code 2/i);
+		});
+
+		it("uses driver.getRecordingStartedAtMs() without resetting telemetry and extends hoverEndMs across hover and subsequent pause steps", async () => {
+			const projectDir = makeTempDir();
+			let clock = 1000;
+			const startTelemetryMock = vi.fn();
+			const extendLastHoverByMock = vi.fn();
+			let buildInput: BuildDemoProjectInput | null = null;
+			const samples: DemoCursorTelemetryPoint[] = [
+				{
+					timeMs: 0,
+					cx: 0.5,
+					cy: 0.5,
+					interactionType: "move",
+					cursorType: "arrow",
+					cursorVisible: true,
+				},
+			];
+
+			const mockUiDriver: UiDriver = {
+				launch: vi.fn(async (opts?: { recordVideo?: { dir: string } }) => {
+					// Simulate goto() taking 350ms after page creation at t=1000.
+					clock += 350;
+					if (opts?.recordVideo?.dir) {
+						fs.writeFileSync(path.join(opts.recordVideo.dir, "browser.webm"), "webm");
+					}
+				}),
+				close: vi.fn(async () => undefined),
+				getPage: () => ({ video: () => null }) as unknown as Page,
+				execute: vi.fn(async (step: UiStep) => {
+					if (step.action === "hover") {
+						clock += 200;
+						samples.push({
+							timeMs: clock - 1000,
+							cx: 0.3,
+							cy: 0.4,
+							interactionType: "hover",
+							cursorType: "pointer",
+							hoverEndMs: clock - 1000,
+						});
+					} else if (step.action === "click") {
+						clock += 100;
+					}
+				}),
+				resetMousePosition: vi.fn(),
+				startTelemetry: startTelemetryMock,
+				getRecordingStartedAtMs: () => 1000,
+				extendLastHoverBy: (extraMs: number) => {
+					extendLastHoverByMock(extraMs);
+					const last = samples[samples.length - 1];
+					if (last && last.interactionType === "hover") {
+						last.hoverEndMs = (last.hoverEndMs ?? last.timeMs) + extraMs;
+					}
+				},
+				getTelemetrySamples: () => [...samples],
+			};
+
+			const project = createBaseProject(projectDir, [
+				{
+					id: "s1",
+					name: "01-hover-pause",
+					kind: "stage",
+					requiresAuth: false,
+					steps: [
+						{ type: "ui", action: "hover", target: { testId: "field" }, pause: 0.02 },
+						{ type: "ui", action: "pause", pause: 0.03 },
+						{ type: "ui", action: "click", target: { testId: "btn" }, pause: 0.01 },
+						{ type: "ui", action: "pause", pause: 0.01 },
+					],
+				},
+			]);
+
+			await runDemo(project, {
+				silentLogs: true,
+				deps: {
+					now: () => clock,
+					createUiDriver: () => mockUiDriver,
+					getFfmpegBinaryPath: async () => "/usr/bin/ffmpeg",
+					probeVideoMetadata: async () => ({
+						width: 1280,
+						height: 720,
+						duration: 1.0,
+						frameRate: 30,
+						codec: "vp8",
+						hasAudio: false,
+					}),
+					getKokoroStatus: createUninstalledKokoroStatus,
+					buildRecordlyProjectFromDemo: async (input) => {
+						buildInput = input;
+						return {
+							projectId: "p-hover",
+							projectPath: path.join(projectDir, "out.recordly"),
+							videoPath: path.join(projectDir, "out.mp4"),
+							telemetryPath: path.join(projectDir, "out.cursor.json"),
+							projectData: {} as DemoEditorProjectData,
+							totalDurationMs: 1000,
+						};
+					},
+					saveDemoProject: async (p) => ({ project: p, warnings: [] }),
+				},
+			});
+
+			expect(startTelemetryMock).not.toHaveBeenCalled();
+			expect(extendLastHoverByMock.mock.calls).toEqual([[20], [30]]);
+			const built = buildInput as unknown as BuildDemoProjectInput;
+			// Single UI block preserves t=0 anchor sample and extended hoverEndMs without shifting by goto delay.
+			expect(built.segments[0].cursorSamples).toEqual([
+				{
+					timeMs: 0,
+					cx: 0.5,
+					cy: 0.5,
+					interactionType: "move",
+					cursorType: "arrow",
+					cursorVisible: true,
+				},
+				{
+					timeMs: 550,
+					cx: 0.3,
+					cy: 0.4,
+					interactionType: "hover",
+					cursorType: "pointer",
+					hoverEndMs: 600,
+				},
+			]);
 		});
 	});
 });

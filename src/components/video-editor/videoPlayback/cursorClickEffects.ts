@@ -1,9 +1,20 @@
 import { Graphics } from "pixi.js";
 import {
 	type CursorClickEffectStyle,
+	type CursorTelemetryPoint,
 	DEFAULT_CURSOR_CLICK_EFFECT_COLOR,
 	normalizeCursorClickEffectColor,
 } from "../types";
+import { type CursorViewportRect, projectCursorPositionToViewport } from "./cursorViewport";
+
+export const DEFAULT_HOVER_HIGHLIGHT_COLOR = "#F59E0B";
+
+export interface HoverHighlightRect {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
 
 export function getClickEffectColor(clickEffectColor: string) {
 	const normalized = normalizeCursorClickEffectColor(clickEffectColor);
@@ -207,5 +218,203 @@ export function drawClickEffectOnCanvas(
 	ctx.beginPath();
 	ctx.arc(px, py, Math.max(3, baseRadius * 0.18), 0, Math.PI * 2);
 	ctx.fill();
+	ctx.restore();
+}
+
+export function projectHoverBoundsToViewport(
+	targetBounds: CursorTelemetryPoint["targetBounds"] | undefined,
+	viewport: CursorViewportRect,
+): HoverHighlightRect | null {
+	if (
+		!targetBounds ||
+		targetBounds.width <= 0 ||
+		targetBounds.height <= 0 ||
+		viewport.width <= 0 ||
+		viewport.height <= 0
+	) {
+		return null;
+	}
+
+	if (
+		viewport.sourceCrop &&
+		(viewport.sourceCrop.width <= 0 || viewport.sourceCrop.height <= 0)
+	) {
+		return null;
+	}
+
+	const halfWidth = targetBounds.width / 2;
+	const halfHeight = targetBounds.height / 2;
+	const topLeft = projectCursorPositionToViewport(
+		{ cx: targetBounds.cx - halfWidth, cy: targetBounds.cy - halfHeight },
+		viewport.sourceCrop,
+	);
+	const bottomRight = projectCursorPositionToViewport(
+		{ cx: targetBounds.cx + halfWidth, cy: targetBounds.cy + halfHeight },
+		viewport.sourceCrop,
+	);
+
+	const x = viewport.x + topLeft.cx * viewport.width;
+	const y = viewport.y + topLeft.cy * viewport.height;
+	const width = (bottomRight.cx - topLeft.cx) * viewport.width;
+	const height = (bottomRight.cy - topLeft.cy) * viewport.height;
+
+	if (
+		width <= 0 ||
+		height <= 0 ||
+		x + width < viewport.x ||
+		x > viewport.x + viewport.width ||
+		y + height < viewport.y ||
+		y > viewport.y + viewport.height
+	) {
+		return null;
+	}
+
+	return { x, y, width, height };
+}
+
+function resolveHoverHighlightStyle(cursorSize: number, alpha: number, color: string) {
+	const clampedAlpha = Math.max(0, Math.min(1, alpha));
+	const normalized = normalizeCursorClickEffectColor(color, DEFAULT_HOVER_HIGHLIGHT_COLOR);
+	const hexColor = Number.parseInt(normalized.slice(1), 16);
+	const safeSize = Math.max(8, cursorSize);
+	const strokeWidth = Math.max(1.5, Math.min(3, safeSize * 0.06));
+	const pad = Math.max(4, Math.min(8, safeSize * 0.14));
+
+	return {
+		alpha: clampedAlpha,
+		hexColor,
+		rgbaPrefix: `rgba(${(hexColor >> 16) & 255}, ${(hexColor >> 8) & 255}, ${hexColor & 255}, `,
+		strokeWidth,
+		pad,
+		outerRadius: Math.max(14, safeSize * 0.65),
+		innerRadius: Math.max(10, safeSize * 0.45),
+	};
+}
+
+function getPaddedHoverRect(hoverRect: HoverHighlightRect, pad: number) {
+	const x = hoverRect.x - pad;
+	const y = hoverRect.y - pad;
+	const width = hoverRect.width + pad * 2;
+	const height = hoverRect.height + pad * 2;
+	const radius = Math.min(12, Math.max(4, Math.min(width, height) * 0.2));
+	return { x, y, width, height, radius };
+}
+
+function traceRoundedRect(
+	ctx: CanvasRenderingContext2D,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	radius: number,
+) {
+	const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+	ctx.beginPath();
+	ctx.moveTo(x + r, y);
+	ctx.lineTo(x + width - r, y);
+	ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+	ctx.lineTo(x + width, y + height - r);
+	ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+	ctx.lineTo(x + r, y + height);
+	ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+	ctx.lineTo(x, y + r);
+	ctx.quadraticCurveTo(x, y, x + r, y);
+	ctx.closePath();
+}
+
+export function drawHoverHighlightGraphics(
+	graphics: Graphics,
+	hoverRect: HoverHighlightRect | null,
+	cursorPx: { x: number; y: number },
+	cursorSize: number,
+	alpha: number,
+	color: string = DEFAULT_HOVER_HIGHLIGHT_COLOR,
+) {
+	graphics.clear();
+	if (!Number.isFinite(alpha) || alpha <= 0) {
+		return;
+	}
+
+	const style = resolveHoverHighlightStyle(cursorSize, alpha, color);
+	if (hoverRect && hoverRect.width > 0 && hoverRect.height > 0) {
+		const rect = getPaddedHoverRect(hoverRect, style.pad);
+		graphics.roundRect(rect.x, rect.y, rect.width, rect.height, rect.radius);
+		graphics.fill({ color: style.hexColor, alpha: style.alpha * 0.12 });
+		graphics.roundRect(rect.x, rect.y, rect.width, rect.height, rect.radius);
+		graphics.stroke({
+			width: style.strokeWidth * 2.2,
+			color: style.hexColor,
+			alpha: style.alpha * 0.2,
+		});
+		graphics.roundRect(rect.x, rect.y, rect.width, rect.height, rect.radius);
+		graphics.stroke({
+			width: style.strokeWidth,
+			color: style.hexColor,
+			alpha: style.alpha * 0.85,
+		});
+		return;
+	}
+
+	graphics.circle(cursorPx.x, cursorPx.y, style.outerRadius);
+	graphics.fill({ color: style.hexColor, alpha: style.alpha * 0.08 });
+	graphics.circle(cursorPx.x, cursorPx.y, style.outerRadius);
+	graphics.stroke({
+		width: style.strokeWidth * 1.6,
+		color: style.hexColor,
+		alpha: style.alpha * 0.24,
+	});
+	graphics.circle(cursorPx.x, cursorPx.y, style.innerRadius);
+	graphics.stroke({
+		width: style.strokeWidth,
+		color: style.hexColor,
+		alpha: style.alpha * 0.72,
+	});
+}
+
+export function drawHoverHighlightOnCanvas(
+	ctx: CanvasRenderingContext2D,
+	hoverRect: HoverHighlightRect | null,
+	cursorPx: { x: number; y: number },
+	cursorSize: number,
+	alpha: number,
+	color: string = DEFAULT_HOVER_HIGHLIGHT_COLOR,
+) {
+	if (!Number.isFinite(alpha) || alpha <= 0) {
+		return;
+	}
+
+	const style = resolveHoverHighlightStyle(cursorSize, alpha, color);
+	ctx.save();
+
+	if (hoverRect && hoverRect.width > 0 && hoverRect.height > 0) {
+		const rect = getPaddedHoverRect(hoverRect, style.pad);
+		traceRoundedRect(ctx, rect.x, rect.y, rect.width, rect.height, rect.radius);
+		ctx.fillStyle = `${style.rgbaPrefix}${(style.alpha * 0.12).toFixed(3)})`;
+		ctx.fill();
+
+		ctx.lineWidth = style.strokeWidth * 2.2;
+		ctx.strokeStyle = `${style.rgbaPrefix}${(style.alpha * 0.2).toFixed(3)})`;
+		ctx.stroke();
+
+		ctx.lineWidth = style.strokeWidth;
+		ctx.strokeStyle = `${style.rgbaPrefix}${(style.alpha * 0.85).toFixed(3)})`;
+		ctx.stroke();
+		ctx.restore();
+		return;
+	}
+
+	ctx.beginPath();
+	ctx.arc(cursorPx.x, cursorPx.y, style.outerRadius, 0, Math.PI * 2);
+	ctx.fillStyle = `${style.rgbaPrefix}${(style.alpha * 0.08).toFixed(3)})`;
+	ctx.fill();
+	ctx.lineWidth = style.strokeWidth * 1.6;
+	ctx.strokeStyle = `${style.rgbaPrefix}${(style.alpha * 0.24).toFixed(3)})`;
+	ctx.stroke();
+
+	ctx.beginPath();
+	ctx.arc(cursorPx.x, cursorPx.y, style.innerRadius, 0, Math.PI * 2);
+	ctx.lineWidth = style.strokeWidth;
+	ctx.strokeStyle = `${style.rgbaPrefix}${(style.alpha * 0.72).toFixed(3)})`;
+	ctx.stroke();
 	ctx.restore();
 }

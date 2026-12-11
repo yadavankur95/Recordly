@@ -51,12 +51,25 @@ const FFMPEG_MAX_BUFFER_BYTES = 1024 * 1024;
 
 export type DemoSegmentKind = "browser" | "terminal";
 
+export interface DemoCursorTargetBounds {
+	cx: number;
+	cy: number;
+	width: number;
+	height: number;
+}
+
+export type DemoProjectCursorTelemetryPoint = Omit<CursorTelemetryPoint, "interactionType"> & {
+	interactionType?: CursorTelemetryPoint["interactionType"] | "hover";
+	hoverEndMs?: number;
+	targetBounds?: DemoCursorTargetBounds;
+};
+
 export interface DemoProjectSegmentInput {
 	id: string;
 	kind: DemoSegmentKind;
 	videoPath: string;
 	durationMs?: number;
-	cursorSamples?: CursorTelemetryPoint[];
+	cursorSamples?: DemoProjectCursorTelemetryPoint[];
 }
 
 export interface DemoNarrationSegmentTiming {
@@ -102,7 +115,7 @@ export interface BuildEditorProjectDataInput {
 	segments: DemoProjectSegmentInput[];
 	narrations: DemoProjectNarrationInput[];
 	options?: BuildDemoProjectOptions;
-	mergedCursorSamples?: CursorTelemetryPoint[];
+	mergedCursorSamples?: DemoProjectCursorTelemetryPoint[];
 }
 
 export type DemoEditorProjectData = EditorProjectData & {
@@ -128,7 +141,7 @@ export interface SegmentCursorMergeEntry {
 	sourceHeight?: number;
 	targetWidth?: number;
 	targetHeight?: number;
-	cursorSamples?: CursorTelemetryPoint[];
+	cursorSamples?: DemoProjectCursorTelemetryPoint[];
 }
 
 interface NormalizedSegmentLayout {
@@ -216,14 +229,56 @@ function scaleCursorCoordinate(
 	};
 }
 
+function scaleTargetBounds(
+	bounds: DemoCursorTargetBounds,
+	sourceWidth?: number,
+	sourceHeight?: number,
+	targetWidth?: number,
+	targetHeight?: number,
+): DemoCursorTargetBounds {
+	const scaledCenter = scaleCursorCoordinate(
+		{ cx: bounds.cx, cy: bounds.cy },
+		sourceWidth,
+		sourceHeight,
+		targetWidth,
+		targetHeight,
+	);
+
+	if (
+		typeof sourceWidth === "number" &&
+		typeof sourceHeight === "number" &&
+		typeof targetWidth === "number" &&
+		typeof targetHeight === "number" &&
+		sourceWidth > 0 &&
+		sourceHeight > 0 &&
+		targetWidth > 0 &&
+		targetHeight > 0
+	) {
+		const scale = Math.min(targetWidth / sourceWidth, targetHeight / sourceHeight);
+		return {
+			cx: scaledCenter.cx,
+			cy: scaledCenter.cy,
+			width: clamp((bounds.width * sourceWidth * scale) / targetWidth, 0, 1),
+			height: clamp((bounds.height * sourceHeight * scale) / targetHeight, 0, 1),
+		};
+	}
+
+	return {
+		cx: scaledCenter.cx,
+		cy: scaledCenter.cy,
+		width: clamp(bounds.width, 0, 1),
+		height: clamp(bounds.height, 0, 1),
+	};
+}
+
 /**
  * Merges cursor telemetry across browser and terminal segments, scaling coordinates
  * into the target canvas and inserting compositor visibility transitions at segment boundaries.
  */
 export function mergeSegmentCursorTelemetry(
 	entries: SegmentCursorMergeEntry[],
-): CursorTelemetryPoint[] {
-	const merged: CursorTelemetryPoint[] = [];
+): DemoProjectCursorTelemetryPoint[] {
+	const merged: DemoProjectCursorTelemetryPoint[] = [];
 	let cursorHidden = false;
 
 	for (const entry of entries) {
@@ -252,7 +307,7 @@ export function mergeSegmentCursorTelemetry(
 			.slice()
 			.sort((left, right) => left.timeMs - right.timeMs);
 
-		const scaledPoints: CursorTelemetryPoint[] = sorted.map((sample) => {
+		const scaledPoints: DemoProjectCursorTelemetryPoint[] = sorted.map((sample) => {
 			const localTimeMs =
 				durationMs > 0 ? clamp(sample.timeMs, 0, durationMs) : Math.max(0, sample.timeMs);
 			const scaled = scaleCursorCoordinate(
@@ -262,11 +317,30 @@ export function mergeSegmentCursorTelemetry(
 				entry.targetWidth,
 				entry.targetHeight,
 			);
+			const scaledHoverEndMs =
+				typeof sample.hoverEndMs === "number" && Number.isFinite(sample.hoverEndMs)
+					? Math.round(
+							(durationMs > 0
+								? clamp(sample.hoverEndMs, localTimeMs, durationMs)
+								: Math.max(localTimeMs, sample.hoverEndMs)) + segmentStartMs,
+						)
+					: undefined;
+			const scaledBounds = sample.targetBounds
+				? scaleTargetBounds(
+						sample.targetBounds,
+						entry.sourceWidth,
+						entry.sourceHeight,
+						entry.targetWidth,
+						entry.targetHeight,
+					)
+				: undefined;
 			return {
 				...sample,
 				timeMs: Math.round(localTimeMs + segmentStartMs),
 				cx: scaled.cx,
 				cy: scaled.cy,
+				...(scaledHoverEndMs !== undefined ? { hoverEndMs: scaledHoverEndMs } : {}),
+				...(scaledBounds !== undefined ? { targetBounds: scaledBounds } : {}),
 			};
 		});
 
@@ -305,7 +379,7 @@ export function mergeSegmentCursorTelemetry(
  * using interaction telemetry.
  */
 export function buildDemoZoomRegions(params: {
-	cursorTelemetry: CursorTelemetryPoint[];
+	cursorTelemetry: DemoProjectCursorTelemetryPoint[];
 	clipRegions: ClipRegion[];
 	segments: DemoProjectSegmentInput[];
 	totalDurationMs: number;
@@ -324,24 +398,94 @@ export function buildDemoZoomRegions(params: {
 	}
 
 	const result = buildInteractionZoomSuggestions({
-		cursorTelemetry,
+		cursorTelemetry: cursorTelemetry as unknown as CursorTelemetryPoint[],
 		clipRegions: browserClips,
 		totalMs: totalDurationMs,
 	});
 
-	if (result.status !== "ok") {
-		return [];
+	const clickZooms: ZoomRegion[] =
+		result.status === "ok"
+			? result.suggestions.map((suggestion, index) => ({
+					id: `zoom-${index + 1}`,
+					startMs: suggestion.start,
+					endMs: suggestion.end,
+					depth: DEFAULT_ZOOM_DEPTH,
+					focus: clampFocusToDepth(suggestion.focus, DEFAULT_ZOOM_DEPTH),
+					focusSpace: "source",
+					mode: "auto",
+				}))
+			: [];
+
+	const hoverSamples = cursorTelemetry
+		.filter((sample) => sample.interactionType === "hover")
+		.slice()
+		.sort((left, right) => left.timeMs - right.timeMs);
+
+	const combinedZooms: ZoomRegion[] = [...clickZooms];
+	const clickZoomCount = clickZooms.length;
+
+	for (const hover of hoverSamples) {
+		const clip = browserClips.find(
+			(candidate) => hover.timeMs >= candidate.startMs && hover.timeMs <= candidate.endMs,
+		);
+		if (!clip) {
+			continue;
+		}
+		const clipStart = Math.max(0, clip.startMs);
+		const clipEnd = Math.min(totalDurationMs, clip.endMs);
+
+		let startMs = Math.max(clipStart, Math.round(hover.timeMs - 450));
+		let endMs = Math.min(
+			clipEnd,
+			Math.round(
+				Math.max(hover.timeMs + 1000, hover.hoverEndMs ?? hover.timeMs + 1200) + 300,
+			),
+		);
+		if (endMs <= startMs) {
+			continue;
+		}
+
+		let skip = false;
+		for (let i = 0; i < combinedZooms.length; i++) {
+			const existing = combinedZooms[i];
+			const isClickZoom = i < clickZoomCount;
+			if (startMs >= existing.endMs || endMs <= existing.startMs) {
+				continue;
+			}
+			if (hover.timeMs >= existing.startMs && hover.timeMs <= existing.endMs) {
+				if (isClickZoom || endMs <= existing.endMs + 300) {
+					skip = true;
+					break;
+				}
+				startMs = Math.max(startMs, existing.endMs);
+			} else if (existing.endMs <= hover.timeMs) {
+				startMs = Math.max(startMs, existing.endMs);
+			} else if (existing.startMs >= hover.timeMs) {
+				endMs = Math.min(endMs, existing.startMs);
+			}
+		}
+
+		if (skip || endMs - startMs < 300) {
+			continue;
+		}
+
+		combinedZooms.push({
+			id: `zoom-${combinedZooms.length + 1}`,
+			startMs,
+			endMs,
+			depth: DEFAULT_ZOOM_DEPTH,
+			focus: clampFocusToDepth({ cx: hover.cx, cy: hover.cy }, DEFAULT_ZOOM_DEPTH),
+			focusSpace: "source",
+			mode: "auto",
+		});
 	}
 
-	return result.suggestions.map((suggestion, index) => ({
-		id: `zoom-${index + 1}`,
-		startMs: suggestion.start,
-		endMs: suggestion.end,
-		depth: DEFAULT_ZOOM_DEPTH,
-		focus: clampFocusToDepth(suggestion.focus, DEFAULT_ZOOM_DEPTH),
-		focusSpace: "source",
-		mode: "auto",
-	}));
+	return combinedZooms
+		.sort((left, right) => left.startMs - right.startMs || left.endMs - right.endMs)
+		.map((region, index) => ({
+			...region,
+			id: `zoom-${index + 1}`,
+		}));
 }
 
 /**
@@ -479,6 +623,13 @@ export function buildEditorProjectData(input: BuildEditorProjectDataInput): Demo
 		shadowIntensity: DEFAULT_SHADOW_INTENSITY,
 		aspectRatio: "native",
 		showCursor: true,
+		cursorIdleHide: {
+			enabled: false,
+			idleThresholdMs: 2000,
+			fadeDelayMs: 500,
+			fadeDurationMs: 300,
+			movementTolerancePx: 2,
+		},
 		cursorStyle,
 		cursorClickEffect,
 		connectZooms: true,
@@ -547,7 +698,7 @@ function buildNormalizeFilterArgs(
 
 async function readSegmentCursorSamples(
 	segment: DemoProjectSegmentInput,
-): Promise<CursorTelemetryPoint[] | undefined> {
+): Promise<DemoProjectCursorTelemetryPoint[] | undefined> {
 	if (segment.cursorSamples !== undefined) {
 		return segment.cursorSamples;
 	}
@@ -635,7 +786,7 @@ export async function buildRecordlyProjectFromDemo(
 			sourceMeta: NativeVideoMetadataProbe;
 			durationMs: number;
 			startMs: number;
-			cursorSamples?: CursorTelemetryPoint[];
+			cursorSamples?: DemoProjectCursorTelemetryPoint[];
 		}> = [];
 
 		let timelineOffsetMs = 0;

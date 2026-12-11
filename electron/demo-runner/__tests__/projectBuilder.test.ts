@@ -159,6 +159,75 @@ describe("projectBuilder", () => {
 				{ timeMs: 5500, cx: 0.5, cy: 0.5, cursorVisible: true },
 			]);
 		});
+
+		it("scales hover targetBounds and shifts/clamps hoverEndMs by segmentStartMs and durationMs", () => {
+			const merged = mergeSegmentCursorTelemetry([
+				{
+					id: "seg-term-0",
+					kind: "terminal",
+					startMs: 0,
+					durationMs: 2000,
+				},
+				{
+					id: "seg-browser-1",
+					kind: "browser",
+					startMs: 2000,
+					durationMs: 4000,
+					sourceWidth: 1000,
+					sourceHeight: 1000,
+					targetWidth: 1920,
+					targetHeight: 1080,
+					cursorSamples: [
+						{
+							timeMs: 1000,
+							cx: 0,
+							cy: 0.5,
+							interactionType: "hover",
+							cursorType: "pointer",
+							hoverEndMs: 2500,
+							targetBounds: { cx: 0, cy: 0.5, width: 0.5, height: 0.25 },
+						},
+						{
+							timeMs: 3000,
+							cx: 0.5,
+							cy: 0.5,
+							interactionType: "hover",
+							cursorType: "text",
+							hoverEndMs: 6000,
+							targetBounds: { cx: 0.5, cy: 0.5, width: 0.2, height: 0.1 },
+						},
+					],
+				},
+			]);
+
+			// merged[1] is the cursorVisible: true transition inserted at segmentStartMs = 2000.
+			expect(merged[1]).toMatchObject({
+				timeMs: 2000,
+				cursorVisible: true,
+			});
+
+			// 1000x1000 -> 1920x1080: scale = 1.08, offsetX = 420 => cx=0 maps to 420/1920 = 0.21875,
+			// width=0.5 maps to (0.5*1000*1.08)/1920 = 0.28125, height=0.25 maps to (0.25*1000*1.08)/1080 = 0.25.
+			expect(merged[2]).toMatchObject({
+				timeMs: 3000,
+				hoverEndMs: 4500,
+				interactionType: "hover",
+				cursorType: "pointer",
+			});
+			expect(merged[2].cx).toBeCloseTo(420 / 1920, 6);
+			expect(merged[2].targetBounds?.cx).toBeCloseTo(420 / 1920, 6);
+			expect(merged[2].targetBounds?.cy).toBeCloseTo(0.5, 6);
+			expect(merged[2].targetBounds?.width).toBeCloseTo(0.28125, 6);
+			expect(merged[2].targetBounds?.height).toBeCloseTo(0.25, 6);
+
+			// Second hover's hoverEndMs (6000) clamps to segment durationMs (4000) -> 2000 + 4000 = 6000.
+			expect(merged[3]).toMatchObject({
+				timeMs: 5000,
+				hoverEndMs: 6000,
+				interactionType: "hover",
+				cursorType: "text",
+			});
+		});
 	});
 
 	describe("buildDemoCaptionCues", () => {
@@ -334,6 +403,79 @@ describe("projectBuilder", () => {
 
 			expect(zooms).toEqual([]);
 		});
+
+		it("generates depth-2 zoom regions for hover samples and skips/trims overlaps with click zooms", () => {
+			const segments = [
+				{
+					id: "seg-b1",
+					kind: "browser" as const,
+					videoPath: "/tmp/b1.mp4",
+					durationMs: 12000,
+				},
+			];
+			const clipRegions = [
+				{ id: "seg-b1", startMs: 0, endMs: 12000, sourceStartMs: 0, speed: 1 },
+			];
+
+			const zooms = buildDemoZoomRegions({
+				cursorTelemetry: [
+					// Standalone hover at 1000..2500 -> zoom [550, 2800]
+					{
+						timeMs: 1000,
+						cx: 0.25,
+						cy: 0.35,
+						interactionType: "hover",
+						cursorType: "text",
+						hoverEndMs: 2500,
+					},
+					// Hover right before a click at 7500 (click zoom covers ~6000..9000) -> overlaps click zoom, skipped
+					{
+						timeMs: 7400,
+						cx: 0.6,
+						cy: 0.4,
+						interactionType: "hover",
+						cursorType: "pointer",
+						hoverEndMs: 7450,
+					},
+					{
+						timeMs: 7500,
+						cx: 0.6,
+						cy: 0.4,
+						interactionType: "click",
+						mouseButton: 1,
+					},
+					{
+						timeMs: 7600,
+						cx: 0.6,
+						cy: 0.4,
+						interactionType: "mouseup",
+						mouseButton: 1,
+					},
+				],
+				clipRegions,
+				segments,
+				totalDurationMs: 12000,
+			});
+
+			expect(zooms).toHaveLength(2);
+			expect(zooms[0]).toEqual({
+				id: "zoom-1",
+				startMs: 550,
+				endMs: 2800,
+				depth: 2,
+				focus: { cx: 0.25, cy: 0.35 },
+				focusSpace: "source",
+				mode: "auto",
+			});
+			expect(zooms[1]).toMatchObject({
+				id: "zoom-2",
+				depth: 2,
+				focus: { cx: 0.6, cy: 0.4 },
+				focusSpace: "source",
+				mode: "auto",
+			});
+			expect(zooms[0].endMs).toBeLessThanOrEqual(zooms[1].startMs);
+		});
 	});
 
 	describe("buildEditorProjectData", () => {
@@ -426,6 +568,13 @@ describe("projectBuilder", () => {
 
 			expect(project.editor.connectZooms).toBe(true);
 			expect(project.editor.zoomMotionBlur).toBe(0.35);
+			expect(project.editor.cursorIdleHide).toEqual({
+				enabled: false,
+				idleThresholdMs: 2000,
+				fadeDelayMs: 500,
+				fadeDurationMs: 300,
+				movementTolerancePx: 2,
+			});
 			expect(project.editor.cursorClickEffect).toBe("ripple");
 			expect(project.editor.padding).toEqual({
 				top: 25,

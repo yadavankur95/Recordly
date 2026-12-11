@@ -4,7 +4,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { CursorTelemetryPoint as ProjectCursorTelemetryPoint } from "../../src/components/video-editor/types";
 import type {
 	DemoStudioLogEntry,
 	DemoStudioProject,
@@ -13,7 +12,6 @@ import type {
 } from "../../src/shared/demoStudioTypes";
 import { getFfmpegBinaryPath } from "../ipc/ffmpeg/binary";
 import { type NativeVideoMetadataProbe, probeNativeVideoMetadata } from "../ipc/ffmpeg/metadata";
-import type { CursorTelemetryPoint } from "../ipc/types";
 import { getRecordingsDirPath } from "../ipc/utils";
 import {
 	type CliDriver,
@@ -31,6 +29,7 @@ import {
 	type BuildDemoProjectOptions,
 	type BuildDemoProjectResult,
 	buildRecordlyProjectFromDemo,
+	type DemoProjectCursorTelemetryPoint,
 	type DemoProjectNarrationInput,
 	type DemoProjectSegmentInput,
 } from "./projectBuilder";
@@ -49,7 +48,12 @@ import { type CastToMp4Options, exportCastToMp4 } from "./terminalRenderer";
 import { getKokoroStatus, type KokoroStatus } from "./tts/kokoro";
 import { renderNarration } from "./tts/narrationAudio";
 import type { NarrationAudioResult, TTSOptions } from "./tts/types";
-import { PlaywrightUiDriver, type UiDriver, type UiDriverOptions } from "./uiDriver";
+import {
+	type DemoCursorTelemetryPoint,
+	PlaywrightUiDriver,
+	type UiDriver,
+	type UiDriverOptions,
+} from "./uiDriver";
 import {
 	buildVariableContext,
 	collectSecretValuesFromSteps,
@@ -400,21 +404,38 @@ export function splitIntoSegmentBlocks(stages: ExecutionStage[]): SegmentBlock[]
 }
 
 export function sliceCursorSamplesForRange(
-	samples: CursorTelemetryPoint[],
+	samples: DemoCursorTelemetryPoint[],
 	startOffsetMs: number,
 	endOffsetMs: number,
-): ProjectCursorTelemetryPoint[] {
+): DemoProjectCursorTelemetryPoint[] {
+	const rangeDurationMs = Math.max(0, Math.round(endOffsetMs - startOffsetMs));
 	return samples
 		.filter((sample) => sample.timeMs >= startOffsetMs && sample.timeMs <= endOffsetMs)
-		.map((sample) => ({
-			...sample,
-			interactionType:
-				sample.interactionType === "manual-zoom" ? undefined : sample.interactionType,
-			timeMs: Math.max(0, Math.round(sample.timeMs - startOffsetMs)),
-		}));
+		.map((sample) => {
+			const timeMs = Math.max(0, Math.round(sample.timeMs - startOffsetMs));
+			const hoverEndMs =
+				typeof sample.hoverEndMs === "number" && Number.isFinite(sample.hoverEndMs)
+					? Math.max(
+							timeMs,
+							Math.min(
+								rangeDurationMs,
+								Math.round(sample.hoverEndMs - startOffsetMs),
+							),
+						)
+					: undefined;
+			return {
+				...sample,
+				interactionType:
+					sample.interactionType === "manual-zoom" ? undefined : sample.interactionType,
+				timeMs,
+				...(hoverEndMs !== undefined ? { hoverEndMs } : {}),
+			};
+		});
 }
 
-function toProjectCursorSamples(samples: CursorTelemetryPoint[]): ProjectCursorTelemetryPoint[] {
+function toProjectCursorSamples(
+	samples: DemoCursorTelemetryPoint[],
+): DemoProjectCursorTelemetryPoint[] {
 	return samples.map((sample) => ({
 		...sample,
 		interactionType:
@@ -614,7 +635,7 @@ export async function runDemo(
 		browserRecordingOriginMs: number;
 		browserWebmPath: string | null;
 		browserVideoPromise: Promise<string | null> | null;
-		allCursorSamples: CursorTelemetryPoint[];
+		allCursorSamples: DemoCursorTelemetryPoint[];
 	} = {
 		uiDriver: null,
 		cliDriver: null,
@@ -664,8 +685,11 @@ export async function runDemo(
 					? { recordVideo: { dir: browserVideoDir, size: { width, height } } }
 					: {},
 			);
-			runtime.browserRecordingOriginMs = now();
-			driver.startTelemetry(runtime.browserRecordingOriginMs);
+			const recordedStartMs = driver.getRecordingStartedAtMs();
+			runtime.browserRecordingOriginMs = recordedStartMs ?? now();
+			if (recordedStartMs === null) {
+				driver.startTelemetry(runtime.browserRecordingOriginMs);
+			}
 			runtime.uiDriver = driver;
 			if (shouldRecordBrowser) {
 				runtime.browserVideoPromise = findBrowserVideoFile(driver, browserVideoDir);
@@ -713,6 +737,8 @@ export async function runDemo(
 					0,
 					Math.round(now() - runtime.browserRecordingOriginMs),
 				);
+
+				let inHoverPauseChain = false;
 
 				for (const entry of block.steps) {
 					throwIfAborted(signal);
@@ -798,9 +824,18 @@ export async function runDemo(
 						});
 					}
 
+					if (resolvedStep.action === "hover") {
+						inHoverPauseChain = true;
+					} else if (resolvedStep.action !== "pause") {
+						inHoverPauseChain = false;
+					}
+
 					const pauseSeconds = resolvedStep.pause ?? defaultPause;
 					if (pauseSeconds > 0) {
 						await sleepSecondsAbortable(pauseSeconds, signal);
+						if (inHoverPauseChain) {
+							driver.extendLastHoverBy?.(pauseSeconds * 1000);
+						}
 					}
 				}
 
@@ -1011,12 +1046,6 @@ export async function runDemo(
 						signal,
 					});
 					segmentVideoPath = slicedPath;
-					blockCursorSamples = sliceCursorSamplesForRange(
-						runtime.allCursorSamples,
-						block.startOffsetMs,
-						block.endOffsetMs,
-					);
-				} else if (block.startOffsetMs > 0) {
 					blockCursorSamples = sliceCursorSamplesForRange(
 						runtime.allCursorSamples,
 						block.startOffsetMs,

@@ -63,6 +63,7 @@ export function getCursorIdleIntervals(
 	const intervals: IdleInterval[] = [];
 	let anchor = samples[0];
 	let startMs = anchor.timeMs;
+	let hoverEndMs = 0;
 	let cursorType = anchor.cursorType;
 	const held = new Set<number>();
 	// Paired legacy clicks may omit button IDs. Unpaired legacy clicks are
@@ -92,6 +93,13 @@ export function getCursorIdleIntervals(
 			if (sample.mouseButton) held.delete(sample.mouseButton);
 			else held.clear();
 		}
+		if (sample.interactionType === "hover") {
+			const candidateHoverEndMs =
+				typeof sample.hoverEndMs === "number" && Number.isFinite(sample.hoverEndMs)
+					? sample.hoverEndMs
+					: sample.timeMs;
+			hoverEndMs = Math.max(hoverEndMs, sample.timeMs, candidateHoverEndMs);
+		}
 		const interaction =
 			sample.cursorVisible !== undefined ||
 			Boolean(sample.interactionType && sample.interactionType !== "move");
@@ -112,7 +120,7 @@ export function getCursorIdleIntervals(
 						: samples[Math.max(0, i - 1)].timeMs,
 				);
 			anchor = sample;
-			startMs = sample.timeMs;
+			startMs = Math.max(sample.timeMs, hoverEndMs);
 		}
 	}
 	const endMs = samples[samples.length - 1].timeMs;

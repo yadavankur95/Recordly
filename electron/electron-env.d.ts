@@ -1714,12 +1714,21 @@ interface CursorTelemetryPoint {
 	pressure?: number;
 	interactionType?:
 		| "move"
+		| "hover"
 		| "click"
 		| "double-click"
 		| "right-click"
 		| "middle-click"
 		| "mouseup";
+	mouseButton?: 1 | 2 | 3;
 	cursorType?: import("../src/shared/cursorVisualTypes").CursorVisualType;
+	hoverEndMs?: number;
+	targetBounds?: {
+		cx: number;
+		cy: number;
+		width: number;
+		height: number;
+	};
 }
 
 interface SystemCursorAsset {
