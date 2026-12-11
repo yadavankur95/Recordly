@@ -48,6 +48,60 @@ const UI_ACTIONS: DemoStudioUiAction[] = [
 const SCROLL_DIRECTIONS = ["down", "up", "top", "bottom"] as const;
 type ScrollDirection = (typeof SCROLL_DIRECTIONS)[number];
 
+const TARGET_UI_ACTIONS = new Set<DemoStudioUiAction>([
+	"click",
+	"doubleClick",
+	"hover",
+	"scroll",
+	"type",
+	"fill",
+	"select",
+	"press",
+]);
+
+function switchUiStepAction(
+	step: DemoStudioUiStep,
+	nextAction: DemoStudioUiAction,
+): DemoStudioUiStep {
+	const next: DemoStudioUiStep = {
+		...stripLegacyUiStepFields(step),
+		action: nextAction,
+	};
+
+	if (nextAction === "wait") {
+		if (!next.condition && next.target) {
+			next.condition = { type: "visible", target: next.target };
+		}
+		delete next.target;
+		return next;
+	}
+
+	if (nextAction === "pause") {
+		next.pause = step.pause && step.pause > 0 ? step.pause : 1;
+		delete next.target;
+		delete next.condition;
+		delete next.waitFor;
+		return next;
+	}
+
+	if (step.action === "wait" && TARGET_UI_ACTIONS.has(nextAction)) {
+		if (!next.target && step.condition?.target) {
+			next.target = step.condition.target;
+		}
+		delete next.condition;
+	} else if (next.condition) {
+		delete next.condition;
+	}
+
+	if (nextAction === "scroll") {
+		next.value = step.value ?? "400";
+	} else if (nextAction === "press") {
+		next.value = step.value ?? "Enter";
+	}
+
+	return next;
+}
+
 interface LegacyUiStepFields {
 	text?: string;
 	key?: string;
@@ -240,6 +294,19 @@ function TargetLocatorFields({
 	onChange: (next?: DemoStudioTarget) => void;
 }) {
 	const current = target ?? {};
+	const serializedFrames = (current.frameSelectors ?? []).join(", ");
+	const [frameDraft, setFrameDraft] = useState(serializedFrames);
+
+	useEffect(() => {
+		setFrameDraft((prev) => {
+			const prevParsed = prev
+				.split(",")
+				.map((s) => s.trim())
+				.filter(Boolean)
+				.join(", ");
+			return prevParsed === serializedFrames ? prev : serializedFrames;
+		});
+	}, [serializedFrames]);
 
 	const updateField = <K extends keyof DemoStudioTarget>(key: K, value: DemoStudioTarget[K]) => {
 		const updated: DemoStudioTarget = { ...current };
@@ -253,14 +320,26 @@ function TargetLocatorFields({
 
 	return (
 		<div className="space-y-2 rounded-xl border border-default/40 bg-surface-secondary/30 p-3">
-			<div className="flex items-center justify-between">
+			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="text-xs font-semibold text-foreground">{label}</span>
-				<Switch
-					checked={Boolean(current.first)}
-					onCheckedChange={(checked) => updateField("first", checked ? true : undefined)}
-				>
-					<span className="text-[11px] text-muted-foreground">first</span>
-				</Switch>
+				<div className="flex items-center gap-3">
+					<Switch
+						checked={Boolean(current.exact)}
+						onCheckedChange={(checked) =>
+							updateField("exact", checked ? true : undefined)
+						}
+					>
+						<span className="text-[11px] text-muted-foreground">Exact match</span>
+					</Switch>
+					<Switch
+						checked={Boolean(current.first)}
+						onCheckedChange={(checked) =>
+							updateField("first", checked ? true : undefined)
+						}
+					>
+						<span className="text-[11px] text-muted-foreground">first</span>
+					</Switch>
+				</div>
 			</div>
 
 			<div className="grid grid-cols-2 gap-2">
@@ -352,6 +431,26 @@ function TargetLocatorFields({
 						/>
 					</div>
 				</div>
+				<div className="col-span-2">
+					<label className="mb-1 block text-[11px] text-muted-foreground">
+						Frame selectors (comma-separated)
+					</label>
+					<Input
+						aria-label={`${label} frameSelectors`}
+						value={frameDraft}
+						onChange={(event) => {
+							const raw = event.target.value;
+							setFrameDraft(raw);
+							const parsed = raw
+								.split(",")
+								.map((s) => s.trim())
+								.filter(Boolean);
+							updateField("frameSelectors", parsed.length > 0 ? parsed : undefined);
+						}}
+						placeholder="iframe#app, iframe.nested"
+						className="h-8 font-mono text-xs"
+					/>
+				</div>
 			</div>
 		</div>
 	);
@@ -420,13 +519,46 @@ function UiStepEditor({
 	onReplayStep: (step: DemoStudioStep) => Promise<void>;
 }) {
 	const needsUrl = step.action === "goto" || step.action === "spaNavigate";
+	const needsMouseButton = step.action === "click" || step.action === "doubleClick";
 	const needsText = step.action === "type" || step.action === "fill";
 	const needsSelectValue = step.action === "select";
 	const needsKey = step.action === "press";
 	const needsScroll = step.action === "scroll";
 	const needsScript = step.action === "evaluate";
-	const showsTarget = !needsUrl && !needsScript && step.action !== "pause";
+	const needsWaitCondition = step.action === "wait";
+	const showsTarget = !needsUrl && !needsScript && step.action !== "pause" && !needsWaitCondition;
+	const canPickTarget = showsTarget || needsWaitCondition;
+	const targetLabel =
+		needsKey || needsScroll ? "Target Locator (optional)" : "Target Locator";
 	const scrollState = needsScroll ? parseScrollValue(step) : null;
+
+	const updateWaitFor = (patch: Partial<NonNullable<DemoStudioUiStep["waitFor"]>>) => {
+		const next = { ...step.waitFor, ...patch };
+		if (!next.text && !next.selector && !next.url && next.timeout === undefined) {
+			onChange({ ...step, waitFor: undefined });
+		} else {
+			onChange({ ...step, waitFor: next });
+		}
+	};
+
+	const updateWaitCondition = (
+		target: DemoStudioTarget | undefined,
+		timeout: number | undefined,
+	) => {
+		const hasTarget = target !== undefined && Object.keys(target).length > 0;
+		if (!hasTarget && timeout === undefined) {
+			onChange({ ...step, condition: undefined });
+			return;
+		}
+		onChange({
+			...step,
+			condition: {
+				type: "visible",
+				target: target ?? {},
+				...(timeout !== undefined ? { timeout } : {}),
+			},
+		});
+	};
 
 	return (
 		<div className="space-y-3">
@@ -439,7 +571,7 @@ function UiStepEditor({
 						aria-label="UI action"
 						value={step.action}
 						onValueChange={(value) =>
-							onChange({ ...step, action: value as DemoStudioUiAction })
+							onChange(switchUiStepAction(step, value as DemoStudioUiAction))
 						}
 					>
 						<SelectTrigger className="h-9 text-xs">
@@ -455,7 +587,7 @@ function UiStepEditor({
 					</Select>
 				</div>
 
-				{showsTarget && (
+				{canPickTarget && (
 					<Button
 						variant={sessionState.pickMode ? "default" : "secondary"}
 						size="sm"
@@ -484,12 +616,25 @@ function UiStepEditor({
 				</Button>
 			</div>
 
-			{showsTarget && lastPickedElement && (
+			{canPickTarget && lastPickedElement && (
 				<PickedCandidateChips
 					pickedElement={lastPickedElement}
-					onApplyCandidate={(candidate) =>
-						onChange({ ...step, target: candidate.target })
-					}
+					onApplyCandidate={(candidate) => {
+						if (needsWaitCondition) {
+							onChange({
+								...step,
+								condition: {
+									type: "visible",
+									target: candidate.target,
+									...(step.condition?.timeout
+										? { timeout: step.condition.timeout }
+										: {}),
+								},
+							});
+						} else {
+							onChange({ ...step, target: candidate.target });
+						}
+					}}
 				/>
 			)}
 
@@ -510,10 +655,76 @@ function UiStepEditor({
 
 			{showsTarget && (
 				<TargetLocatorFields
-					label="Target Locator"
+					label={targetLabel}
 					target={step.target}
 					onChange={(target) => onChange({ ...step, target })}
 				/>
+			)}
+
+			{needsMouseButton && (
+				<div>
+					<label className="mb-1 block text-[11px] text-muted-foreground">
+						Mouse Button
+					</label>
+					<Select
+						aria-label="Mouse button"
+						value={step.button ?? "left"}
+						onValueChange={(value) =>
+							onChange({
+								...step,
+								button:
+									value === "left"
+										? undefined
+										: (value as "right" | "middle"),
+							})
+						}
+					>
+						<SelectTrigger className="h-8 text-xs">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="left">left</SelectItem>
+							<SelectItem value="right">right</SelectItem>
+							<SelectItem value="middle">middle</SelectItem>
+						</SelectContent>
+					</Select>
+				</div>
+			)}
+
+			{needsWaitCondition && (
+				<div className="space-y-2 rounded-xl border border-default/40 bg-surface-secondary/30 p-3">
+					<span className="block text-xs font-semibold text-foreground">
+						Wait Condition (Visible Element)
+					</span>
+					<TargetLocatorFields
+						label="Condition Target"
+						target={step.condition?.target}
+						onChange={(target) => updateWaitCondition(target, step.condition?.timeout)}
+					/>
+					<div>
+						<label className="mb-1 block text-[11px] text-muted-foreground">
+							Condition Timeout (ms)
+						</label>
+						<Input
+							aria-label="Condition timeout"
+							type="number"
+							min={0}
+							value={
+								step.condition?.timeout !== undefined
+									? String(step.condition.timeout)
+									: ""
+							}
+							onChange={(event) =>
+								updateWaitCondition(
+									step.condition?.target,
+									parseOptionalNumber(event.target.value),
+								)
+							}
+							placeholder="30000"
+							className="h-8 text-xs"
+						/>
+					</div>
+				</div>
 			)}
 
 			{needsText && (
@@ -534,15 +745,38 @@ function UiStepEditor({
 							className="h-8 text-xs"
 						/>
 					</div>
+					{step.action === "type" && (
+						<div>
+							<label className="mb-1 block text-[11px] text-muted-foreground">
+								Type Delay (ms)
+							</label>
+							<Input
+								aria-label="UI typeDelay"
+								type="number"
+								min={0}
+								value={step.typeDelay !== undefined ? String(step.typeDelay) : ""}
+								onChange={(event) =>
+									onChange({
+										...step,
+										typeDelay: parseOptionalNumber(event.target.value),
+									})
+								}
+								placeholder="80"
+								className="h-8 text-xs"
+							/>
+						</div>
+					)}
 					<div className="flex flex-wrap items-center gap-4 pt-1">
-						<Switch
-							checked={Boolean(step.clear)}
-							onCheckedChange={(checked) =>
-								onChange({ ...step, clear: checked || undefined })
-							}
-						>
-							<span className="text-xs">Clear before typing</span>
-						</Switch>
+						{step.action === "type" && (
+							<Switch
+								checked={Boolean(step.clear)}
+								onCheckedChange={(checked) =>
+									onChange({ ...step, clear: checked || undefined })
+								}
+							>
+								<span className="text-xs">Clear before typing</span>
+							</Switch>
+						)}
 						<Switch
 							checked={Boolean(step.secret)}
 							onCheckedChange={(checked) =>
@@ -686,7 +920,7 @@ function UiStepEditor({
 			)}
 
 			<div className="grid grid-cols-2 gap-2 rounded-xl border border-default/40 bg-surface-secondary/30 p-3">
-				<div>
+				<div className={step.action === "pause" ? "col-span-2" : undefined}>
 					<label className="mb-1 block text-[11px] text-muted-foreground">
 						Pause after (s)
 					</label>
@@ -703,89 +937,97 @@ function UiStepEditor({
 						className="h-8 text-xs"
 					/>
 				</div>
-				<div>
-					<label className="mb-1 block text-[11px] text-muted-foreground">
-						Timeout (s)
-					</label>
-					<Input
-						aria-label="UI step timeout"
-						type="number"
-						step="0.5"
-						min={0}
-						value={step.timeout !== undefined ? String(step.timeout) : ""}
-						onChange={(event) =>
-							onChange({
-								...step,
-								timeout: parseOptionalNumber(event.target.value),
-							})
-						}
-						placeholder="10"
-						className="h-8 text-xs"
-					/>
-				</div>
-
-				<div className="col-span-2 grid grid-cols-3 gap-2 pt-1">
+				{step.action !== "pause" && (
 					<div>
 						<label className="mb-1 block text-[11px] text-muted-foreground">
-							waitFor text
+							Timeout (s)
 						</label>
 						<Input
-							aria-label="waitFor text"
-							value={step.waitFor?.text ?? ""}
-							onChange={(event) => {
-								const text = event.target.value || undefined;
-								const waitFor = { ...step.waitFor, text };
-								if (!waitFor.text && !waitFor.selector && !waitFor.url) {
-									onChange({ ...step, waitFor: undefined });
-								} else {
-									onChange({ ...step, waitFor });
-								}
-							}}
-							placeholder="Welcome"
+							aria-label="UI step timeout"
+							type="number"
+							step="0.5"
+							min={0}
+							value={step.timeout !== undefined ? String(step.timeout) : ""}
+							onChange={(event) =>
+								onChange({
+									...step,
+									timeout: parseOptionalNumber(event.target.value),
+								})
+							}
+							placeholder="10"
 							className="h-8 text-xs"
 						/>
 					</div>
-					<div>
-						<label className="mb-1 block text-[11px] text-muted-foreground">
-							waitFor selector
-						</label>
-						<Input
-							aria-label="waitFor selector"
-							value={step.waitFor?.selector ?? ""}
-							onChange={(event) => {
-								const selector = event.target.value || undefined;
-								const waitFor = { ...step.waitFor, selector };
-								if (!waitFor.text && !waitFor.selector && !waitFor.url) {
-									onChange({ ...step, waitFor: undefined });
-								} else {
-									onChange({ ...step, waitFor });
+				)}
+
+				{step.action !== "pause" && step.action !== "wait" && (
+					<div className="col-span-2 grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
+						<div>
+							<label className="mb-1 block text-[11px] text-muted-foreground">
+								waitFor text
+							</label>
+							<Input
+								aria-label="waitFor text"
+								value={step.waitFor?.text ?? ""}
+								onChange={(event) =>
+									updateWaitFor({ text: event.target.value || undefined })
 								}
-							}}
-							placeholder=".loaded"
-							className="h-8 font-mono text-xs"
-						/>
-					</div>
-					<div>
-						<label className="mb-1 block text-[11px] text-muted-foreground">
-							waitFor url
-						</label>
-						<Input
-							aria-label="waitFor url"
-							value={step.waitFor?.url ?? ""}
-							onChange={(event) => {
-								const url = event.target.value || undefined;
-								const waitFor = { ...step.waitFor, url };
-								if (!waitFor.text && !waitFor.selector && !waitFor.url) {
-									onChange({ ...step, waitFor: undefined });
-								} else {
-									onChange({ ...step, waitFor });
+								placeholder="Welcome"
+								className="h-8 text-xs"
+							/>
+						</div>
+						<div>
+							<label className="mb-1 block text-[11px] text-muted-foreground">
+								waitFor selector
+							</label>
+							<Input
+								aria-label="waitFor selector"
+								value={step.waitFor?.selector ?? ""}
+								onChange={(event) =>
+									updateWaitFor({ selector: event.target.value || undefined })
 								}
-							}}
-							placeholder="**/home"
-							className="h-8 font-mono text-xs"
-						/>
+								placeholder=".loaded"
+								className="h-8 font-mono text-xs"
+							/>
+						</div>
+						<div>
+							<label className="mb-1 block text-[11px] text-muted-foreground">
+								waitFor url
+							</label>
+							<Input
+								aria-label="waitFor url"
+								value={step.waitFor?.url ?? ""}
+								onChange={(event) =>
+									updateWaitFor({ url: event.target.value || undefined })
+								}
+								placeholder="**/home"
+								className="h-8 font-mono text-xs"
+							/>
+						</div>
+						<div>
+							<label className="mb-1 block text-[11px] text-muted-foreground">
+								waitFor timeout (ms)
+							</label>
+							<Input
+								aria-label="waitFor timeout"
+								type="number"
+								min={0}
+								value={
+									step.waitFor?.timeout !== undefined
+										? String(step.waitFor.timeout)
+										: ""
+								}
+								onChange={(event) =>
+									updateWaitFor({
+										timeout: parseOptionalNumber(event.target.value),
+									})
+								}
+								placeholder="30000"
+								className="h-8 text-xs"
+							/>
+						</div>
 					</div>
-				</div>
+				)}
 			</div>
 
 			<StepNarrationFields

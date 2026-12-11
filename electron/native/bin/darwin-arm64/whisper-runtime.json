@@ -1,6 +1,7 @@
 {
-	"version": "v1.8.4",
-	"platform": "darwin",
-	"arch": "arm64",
-	"binary": "whisper-cli"
+  "version": "v1.8.4",
+  "platform": "darwin",
+  "arch": "arm64",
+  "macosDeploymentTarget": "14.0",
+  "binary": "whisper-cli"
 }

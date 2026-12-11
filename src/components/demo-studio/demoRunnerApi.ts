@@ -389,8 +389,11 @@ export const demoRunnerApi = {
 };
 
 export function createDefaultUiStep(action: DemoStudioUiAction = "click"): DemoStudioUiStep {
-	if (action === "pause" || action === "wait") {
+	if (action === "pause") {
 		return { type: "ui", action, pause: 1.5 };
+	}
+	if (action === "wait") {
+		return { type: "ui", action, pause: 1 };
 	}
 	if (action === "goto" || action === "spaNavigate") {
 		return { type: "ui", action, url: "https://example.com", pause: 0.5 };
@@ -464,7 +467,7 @@ export function summarizeDemoStep(step: DemoStudioStep): {
 	const legacyStep = step as DemoStudioUiStep & { text?: string; key?: string };
 	const rawValue = step.value ?? legacyStep.text ?? legacyStep.key;
 	const valueLabel = step.secret ? "••••••" : rawValue || undefined;
-	const detail = step.url ?? valueLabel ?? targetLabel;
+	const detail = step.url ?? valueLabel ?? targetLabel ?? (step.script?.trim() || undefined);
 	return {
 		badge: "UI",
 		title: step.action,

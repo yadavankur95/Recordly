@@ -84,6 +84,13 @@ const SCROLL_INCREMENT_PX = 400;
 /** Time for a virtualised list to render newly revealed rows. */
 const SCROLL_SETTLE_MS = 120;
 
+export function resolveStepTimeoutMs(
+	timeoutSeconds?: number,
+	fallbackMs = DEFAULT_TIMEOUT,
+): number {
+	return timeoutSeconds && timeoutSeconds > 0 ? timeoutSeconds * 1000 : fallbackMs;
+}
+
 export interface ViewportDimensions {
 	width: number;
 	height: number;
@@ -712,11 +719,11 @@ export class PlaywrightUiDriver implements UiDriver {
 		switch (step.action) {
 			case "goto":
 				if (!step.url) throw new Error("UI goto requires a url.");
-				await this.goto(page, step.url);
+				await this.goto(page, step.url, step.timeout);
 				break;
 			case "spaNavigate":
 				if (!step.url) throw new Error("UI spaNavigate requires a url.");
-				await this.spaNavigate(page, step.url);
+				await this.spaNavigate(page, step.url, step.timeout);
 				break;
 			case "click":
 				await this.click(page, step);
@@ -750,7 +757,7 @@ export class PlaywrightUiDriver implements UiDriver {
 				break;
 			case "wait":
 				if (step.condition) {
-					await this.waitForCondition(page, step.condition);
+					await this.waitForCondition(page, step.condition, step.timeout);
 				}
 				break;
 			default:
@@ -758,7 +765,7 @@ export class PlaywrightUiDriver implements UiDriver {
 		}
 
 		if (step.waitFor && step.action !== "pause" && step.action !== "wait") {
-			await this.waitFor(page, step.waitFor);
+			await this.waitFor(page, step.waitFor, step.timeout);
 		}
 
 		this.logger?.debug(`UI end: ${label}`);
@@ -792,12 +799,13 @@ export class PlaywrightUiDriver implements UiDriver {
 		}
 	}
 
-	private async goto(page: Page, url: string): Promise<void> {
+	private async goto(page: Page, url: string, timeoutSeconds?: number): Promise<void> {
 		this.resetMousePosition();
-		await page.goto(url, { waitUntil: "domcontentloaded" });
+		const timeout = resolveStepTimeoutMs(timeoutSeconds);
+		await page.goto(url, { waitUntil: "domcontentloaded", timeout });
 	}
 
-	private async spaNavigate(page: Page, url: string): Promise<void> {
+	private async spaNavigate(page: Page, url: string, timeoutSeconds?: number): Promise<void> {
 		this.resetMousePosition();
 		await page.evaluate((targetUrl) => {
 			history.pushState({}, "", targetUrl);
@@ -807,7 +815,8 @@ export class PlaywrightUiDriver implements UiDriver {
 		const parsed = new URL(url, page.url());
 		const routePart = `${parsed.pathname}${parsed.search}`;
 		const escaped = routePart.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\//g, "\\/");
-		await page.waitForURL(new RegExp(escaped), { timeout: 15_000 });
+		const timeout = resolveStepTimeoutMs(timeoutSeconds, 15_000);
+		await page.waitForURL(new RegExp(escaped), { timeout });
 	}
 
 	private async resolveStepLocator(page: Page, step: UiStep): Promise<Locator> {
@@ -819,12 +828,12 @@ export class PlaywrightUiDriver implements UiDriver {
 
 	private async prepareLocatorForPointer(
 		locator: Locator,
-		timeoutSeconds?: number,
+		timeoutMs = DEFAULT_TIMEOUT,
 	): Promise<void> {
 		if (typeof locator.waitFor === "function") {
 			await locator.waitFor({
 				state: "visible",
-				...(timeoutSeconds ? { timeout: timeoutSeconds * 1000 } : {}),
+				timeout: timeoutMs,
 			});
 		}
 		if (typeof locator.scrollIntoViewIfNeeded === "function") {
@@ -832,14 +841,21 @@ export class PlaywrightUiDriver implements UiDriver {
 		}
 	}
 
-	private async click(page: Page, step: UiStep): Promise<void> {
+	private async performPointerAction(
+		page: Page,
+		step: UiStep,
+		options: {
+			interactionType: CursorInteractionType;
+			mouseButton: 1 | 2 | 3;
+			cursorType: CursorVisualType;
+			action: (locator: Locator, timeoutMs: number) => Promise<void>;
+		},
+	): Promise<void> {
 		const locator = await this.resolveStepLocator(page, step);
-		await this.prepareLocatorForPointer(locator, step.timeout);
-		const center = await this.moveCursorToLocator(page, locator, undefined, "pointer");
-		const button = step.button ?? "left";
+		const timeoutMs = resolveStepTimeoutMs(step.timeout);
+		await this.prepareLocatorForPointer(locator, timeoutMs);
+		const center = await this.moveCursorToLocator(page, locator, undefined, options.cursorType);
 		const viewport = this.resolveViewport(page);
-		const mouseButton = toMouseButton(button);
-		const interactionType = toClickInteractionType(button, false);
 		const clickTimeMs = this.telemetry.nowElapsedMs();
 
 		if (center) {
@@ -847,14 +863,14 @@ export class PlaywrightUiDriver implements UiDriver {
 				x: center.x,
 				y: center.y,
 				viewport,
-				interactionType,
-				mouseButton,
-				cursorType: "pointer",
+				interactionType: options.interactionType,
+				mouseButton: options.mouseButton,
+				cursorType: options.cursorType,
 				timeMs: clickTimeMs,
 			});
 		}
 
-		await locator.click({ button });
+		await options.action(locator, timeoutMs);
 
 		if (center) {
 			this.telemetry.recordInteraction({
@@ -862,48 +878,31 @@ export class PlaywrightUiDriver implements UiDriver {
 				y: center.y,
 				viewport,
 				interactionType: "mouseup",
-				mouseButton,
-				cursorType: "pointer",
+				mouseButton: options.mouseButton,
+				cursorType: options.cursorType,
 				timeMs: Math.max(clickTimeMs + 30, this.telemetry.nowElapsedMs()),
 			});
 		}
 	}
 
-	private async doubleClick(page: Page, step: UiStep): Promise<void> {
-		const locator = await this.resolveStepLocator(page, step);
-		await this.prepareLocatorForPointer(locator, step.timeout);
-		const center = await this.moveCursorToLocator(page, locator, undefined, "pointer");
+	private async click(page: Page, step: UiStep): Promise<void> {
 		const button = step.button ?? "left";
-		const viewport = this.resolveViewport(page);
-		const mouseButton = toMouseButton(button);
-		const interactionType = toClickInteractionType(button, true);
-		const clickTimeMs = this.telemetry.nowElapsedMs();
+		await this.performPointerAction(page, step, {
+			interactionType: toClickInteractionType(button, false),
+			mouseButton: toMouseButton(button),
+			cursorType: "pointer",
+			action: (locator, timeoutMs) => locator.click({ button, timeout: timeoutMs }),
+		});
+	}
 
-		if (center) {
-			this.telemetry.recordInteraction({
-				x: center.x,
-				y: center.y,
-				viewport,
-				interactionType,
-				mouseButton,
-				cursorType: "pointer",
-				timeMs: clickTimeMs,
-			});
-		}
-
-		await locator.dblclick({ button });
-
-		if (center) {
-			this.telemetry.recordInteraction({
-				x: center.x,
-				y: center.y,
-				viewport,
-				interactionType: "mouseup",
-				mouseButton,
-				cursorType: "pointer",
-				timeMs: Math.max(clickTimeMs + 30, this.telemetry.nowElapsedMs()),
-			});
-		}
+	private async doubleClick(page: Page, step: UiStep): Promise<void> {
+		const button = step.button ?? "left";
+		await this.performPointerAction(page, step, {
+			interactionType: toClickInteractionType(button, true),
+			mouseButton: toMouseButton(button),
+			cursorType: "pointer",
+			action: (locator, timeoutMs) => locator.dblclick({ button, timeout: timeoutMs }),
+		});
 	}
 
 	private async hover(page: Page, step: UiStep): Promise<void> {
@@ -912,6 +911,7 @@ export class PlaywrightUiDriver implements UiDriver {
 	}
 
 	private async scroll(page: Page, step: UiStep): Promise<void> {
+		const timeoutMs = resolveStepTimeoutMs(step.timeout, SCROLL_TIMEOUT_MS);
 		const container = await this.resolveScrollContainer(page, step);
 
 		if (!step.target) {
@@ -922,17 +922,18 @@ export class PlaywrightUiDriver implements UiDriver {
 		const locator = await this.resolveStepLocator(page, step);
 
 		if (container) {
-			await this.scrollContainerToTarget(page, container, locator, step);
-			return;
+			await this.scrollContainerToTarget(page, container, locator, step, timeoutMs);
+		} else {
+			try {
+				await locator.scrollIntoViewIfNeeded({ timeout: timeoutMs });
+			} catch (error) {
+				throw new Error(
+					`scroll: could not bring the target into view — ${describeLocatorFailure(step, error)}`,
+				);
+			}
 		}
 
-		try {
-			await locator.scrollIntoViewIfNeeded({ timeout: SCROLL_TIMEOUT_MS });
-		} catch (error) {
-			throw new Error(
-				`scroll: could not bring the target into view — ${describeLocatorFailure(step, error)}`,
-			);
-		}
+		await this.moveCursorToLocator(page, locator, undefined, "arrow");
 	}
 
 	private async resolveScrollContainer(page: Page, step: UiStep): Promise<Locator | undefined> {
@@ -986,13 +987,14 @@ export class PlaywrightUiDriver implements UiDriver {
 		container: Locator,
 		target: Locator,
 		step: UiStep,
+		timeoutMs = SCROLL_TIMEOUT_MS,
 	): Promise<void> {
-		const deadline = Date.now() + SCROLL_TIMEOUT_MS;
+		const deadline = Date.now() + timeoutMs;
 
 		for (const delta of [SCROLL_INCREMENT_PX, -SCROLL_INCREMENT_PX]) {
 			while (Date.now() < deadline) {
 				if ((await target.count()) > 0) {
-					await target.scrollIntoViewIfNeeded({ timeout: SCROLL_TIMEOUT_MS });
+					await target.scrollIntoViewIfNeeded({ timeout: timeoutMs });
 					return;
 				}
 
@@ -1008,7 +1010,7 @@ export class PlaywrightUiDriver implements UiDriver {
 		}
 
 		if ((await target.count()) > 0) {
-			await target.scrollIntoViewIfNeeded({ timeout: SCROLL_TIMEOUT_MS });
+			await target.scrollIntoViewIfNeeded({ timeout: timeoutMs });
 			return;
 		}
 
@@ -1018,10 +1020,13 @@ export class PlaywrightUiDriver implements UiDriver {
 		);
 	}
 
-	private async type(page: Page, step: UiStep): Promise<void> {
+	private async focusTextTarget(
+		page: Page,
+		step: UiStep,
+	): Promise<{ locator: Locator; timeoutMs: number }> {
 		const locator = await this.resolveStepLocator(page, step);
-		await this.prepareLocatorForPointer(locator, step.timeout);
-		const delay = step.typeDelay ?? this.typeDelay;
+		const timeoutMs = resolveStepTimeoutMs(step.timeout);
+		await this.prepareLocatorForPointer(locator, timeoutMs);
 		const center = await this.moveCursorToLocator(page, locator, undefined, "text");
 		const viewport = this.resolveViewport(page);
 
@@ -1047,50 +1052,36 @@ export class PlaywrightUiDriver implements UiDriver {
 			});
 		}
 
+		return { locator, timeoutMs };
+	}
+
+	private async type(page: Page, step: UiStep): Promise<void> {
+		const { locator } = await this.focusTextTarget(page, step);
+		const delay = step.typeDelay ?? this.typeDelay;
 		await humanType(locator, step.value ?? "", delay, step.clear);
 	}
 
 	private async fill(page: Page, step: UiStep): Promise<void> {
-		const locator = await this.resolveStepLocator(page, step);
-		await this.prepareLocatorForPointer(locator, step.timeout);
-		const center = await this.moveCursorToLocator(page, locator, undefined, "text");
-		const viewport = this.resolveViewport(page);
-
-		if (center) {
-			const clickTimeMs = this.telemetry.nowElapsedMs();
-			this.telemetry.recordInteraction({
-				x: center.x,
-				y: center.y,
-				viewport,
-				interactionType: "click",
-				mouseButton: 1,
-				cursorType: "text",
-				timeMs: clickTimeMs,
-			});
-			this.telemetry.recordInteraction({
-				x: center.x,
-				y: center.y,
-				viewport,
-				interactionType: "mouseup",
-				mouseButton: 1,
-				cursorType: "text",
-				timeMs: clickTimeMs + 35,
-			});
-		}
-
-		await locator.fill(step.value ?? "");
+		const { locator, timeoutMs } = await this.focusTextTarget(page, step);
+		await locator.fill(step.value ?? "", { timeout: timeoutMs });
 	}
 
 	private async select(page: Page, step: UiStep): Promise<void> {
-		const locator = await this.resolveStepLocator(page, step);
-		await locator.selectOption(step.value ?? "");
+		await this.performPointerAction(page, step, {
+			interactionType: "click",
+			mouseButton: 1,
+			cursorType: "pointer",
+			action: (locator, timeoutMs) =>
+				locator.selectOption(step.value ?? "", { timeout: timeoutMs }),
+		});
 	}
 
 	private async press(page: Page, step: UiStep): Promise<void> {
 		const key = step.value ?? "";
 		if (step.target) {
 			const locator = await this.resolveStepLocator(page, step);
-			await locator.press(key);
+			const timeoutMs = resolveStepTimeoutMs(step.timeout);
+			await locator.press(key, { timeout: timeoutMs });
 		} else {
 			await page.keyboard.press(key);
 		}
@@ -1226,7 +1217,7 @@ export class PlaywrightUiDriver implements UiDriver {
 	): Promise<void> {
 		await locator.waitFor({
 			state: "visible",
-			timeout: timeoutSeconds ? timeoutSeconds * 1000 : 15_000,
+			timeout: resolveStepTimeoutMs(timeoutSeconds, 15_000),
 		});
 		if (typeof locator.scrollIntoViewIfNeeded === "function") {
 			await locator.scrollIntoViewIfNeeded();
@@ -1265,14 +1256,19 @@ export class PlaywrightUiDriver implements UiDriver {
 	private async waitForCondition(
 		page: Page,
 		condition: NonNullable<UiStep["condition"]>,
+		stepTimeoutSeconds?: number,
 	): Promise<void> {
-		const timeout = condition.timeout ?? DEFAULT_TIMEOUT;
+		const timeout = condition.timeout ?? resolveStepTimeoutMs(stepTimeoutSeconds);
 		const locator = await resolveLocatorWithFallback(page, condition.target);
 		await locator.waitFor({ state: "visible", timeout });
 	}
 
-	private async waitFor(page: Page, waitFor: NonNullable<UiStep["waitFor"]>): Promise<void> {
-		const timeout = waitFor.timeout ?? DEFAULT_TIMEOUT;
+	private async waitFor(
+		page: Page,
+		waitFor: NonNullable<UiStep["waitFor"]>,
+		stepTimeoutSeconds?: number,
+	): Promise<void> {
+		const timeout = waitFor.timeout ?? resolveStepTimeoutMs(stepTimeoutSeconds, DEFAULT_TIMEOUT);
 
 		if (waitFor.text !== undefined) {
 			const visible = (loc: Locator): Locator =>
