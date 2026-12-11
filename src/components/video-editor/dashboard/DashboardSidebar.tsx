@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FeedbackDialog } from "@/components/feedback/FeedbackDialog";
 import { Button } from "@/components/ui/button";
-import { ChatWarning, Cloud, GearSix, House, Plus } from "@/components/ui/icons";
+import { ChatWarning, Cloud, FilmSlate, GearSix, House, Plus } from "@/components/ui/icons";
 import { SlidingHighlight } from "@/components/ui/sliding-highlight";
 import { useI18n as useUiLocale } from "@/contexts/I18nContext";
 import { FolderRow } from "./FolderRow";
@@ -73,6 +73,18 @@ export function DashboardSidebar({
 							className="size-[18px]"
 						/>
 						{uiText("ui.sharedLinks")}
+					</Button>
+					<Button
+						variant="ghost"
+						className={navClass(section === "scripted-demos")}
+						aria-current={section === "scripted-demos" ? "page" : undefined}
+						onClick={() => setSection("scripted-demos")}
+					>
+						<FilmSlate
+							weight={section === "scripted-demos" ? "fill" : "regular"}
+							className="size-[18px]"
+						/>
+						{uiText("ui.scriptedDemos", "Scripted Demos")}
 					</Button>
 				</nav>
 				<div className="sliding-highlight-group mb-2 mt-9 flex items-center justify-between pl-3">

@@ -38,6 +38,7 @@ import {
 import { getGpuBlocklistOverrideSwitches, getGpuSwitches } from "./gpuSwitches";
 import {
 	cleanupAllExportStreams,
+	cleanupDemoStudio,
 	cleanupNativeVideoExportSessions,
 	getSelectedSourceId,
 	killLinuxPortalCaptureProcess,
@@ -1315,14 +1316,18 @@ app.on("will-quit", (event) => {
 	}
 	const cleanup = cleanupNativeVideoExportSessions();
 	const diagnosticWrites = drainAppProcessDiagnostics();
-	if (!cleanup && !diagnosticWrites) return;
+	const demoStudioCleanup = cleanupDemoStudio();
+	if (!cleanup && !diagnosticWrites && !demoStudioCleanup) return;
 	event.preventDefault();
 	quitCleanupState = "waiting";
 	let timeout: NodeJS.Timeout | undefined;
 	const deadline = new Promise<void>((resolve) => {
 		timeout = setTimeout(resolve, 3000);
 	});
-	void Promise.race([Promise.allSettled([cleanup, diagnosticWrites]), deadline]).finally(() => {
+	void Promise.race([
+		Promise.allSettled([cleanup, diagnosticWrites, demoStudioCleanup]),
+		deadline,
+	]).finally(() => {
 		clearTimeout(timeout);
 		quitCleanupState = "ready";
 		app.quit();

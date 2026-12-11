@@ -1395,6 +1395,273 @@ interface Window {
 		cancelCountdown: () => Promise<{ success: boolean }>;
 		getActiveCountdown: () => Promise<{ success: boolean; seconds: number | null }>;
 		onCountdownTick: (callback: (seconds: number) => void) => () => void;
+		demoRunner: {
+			listProjects: () => Promise<
+				| {
+						success: true;
+						projects: import("../src/shared/demoStudioTypes").DemoStudioProjectSummary[];
+				  }
+				| { success: false; error: string }
+			>;
+			createProject: (input: {
+				name: string;
+				description?: string;
+				defaults?: Record<string, string>;
+				settings?: import("../src/shared/demoStudioTypes").DemoStudioSettings;
+				replaySettings?: import("../src/shared/demoStudioTypes").DemoStudioSettings;
+				linkedRecordlyProjectPath?: string;
+				stages?: Array<{
+					name: string;
+					title?: string;
+					requiresAuth?: boolean;
+					collapsed?: boolean;
+					narration?: import("../src/shared/demoStudioTypes").DemoStudioStage["narration"];
+					defaults?: Record<string, string>;
+					steps?: import("../src/shared/demoStudioTypes").DemoStudioStep[];
+				}>;
+			}) => Promise<
+				| {
+						success: true;
+						project: import("../src/shared/demoStudioTypes").DemoStudioProject;
+						warnings: string[];
+				  }
+				| { success: false; error: string }
+			>;
+			loadProject: (projectDirOrManifestPath: string) => Promise<
+				| {
+						success: true;
+						project: import("../src/shared/demoStudioTypes").DemoStudioProject;
+				  }
+				| { success: false; error: string }
+			>;
+			saveProject: (
+				project: import("../src/shared/demoStudioTypes").DemoStudioProject,
+			) => Promise<
+				| {
+						success: true;
+						project: import("../src/shared/demoStudioTypes").DemoStudioProject;
+						warnings: string[];
+				  }
+				| { success: false; error: string }
+			>;
+			deleteProject: (
+				projectDir: string,
+			) => Promise<{ success: true } | { success: false; error: string }>;
+			importProject: (
+				sourceDirOrManifestPath: string,
+				options?: { name?: string; linkedRecordlyProjectPath?: string },
+			) => Promise<
+				| {
+						success: true;
+						project: import("../src/shared/demoStudioTypes").DemoStudioProject;
+						warnings: string[];
+				  }
+				| { success: false; error: string }
+			>;
+			exportFolder: (
+				projectOrDir: string | import("../src/shared/demoStudioTypes").DemoStudioProject,
+				targetDir: string,
+				options?: { includeMetadata?: boolean },
+			) => Promise<
+				| { success: true; targetDir: string; files: string[]; warnings: string[] }
+				| { success: false; error: string }
+			>;
+			exportZip: (
+				projectOrDir: string | import("../src/shared/demoStudioTypes").DemoStudioProject,
+				targetZipPath: string,
+				options?: { includeMetadata?: boolean; rootFolderName?: string },
+			) => Promise<
+				| { success: true; zipPath: string; warnings: string[] }
+				| { success: false; error: string }
+			>;
+			serializeStageYaml: (
+				stage: import("../src/shared/demoStudioTypes").DemoStudioStage,
+			) => Promise<{ success: true; yaml: string } | { success: false; error: string }>;
+			parseStageYaml: (yamlSource: string) => Promise<
+				| {
+						success: true;
+						stage: {
+							name: string;
+							requiresAuth?: boolean;
+							defaults?: Record<string, string>;
+							narration?: import("../src/shared/demoStudioTypes").DemoStudioStage["narration"];
+							steps: import("../src/shared/demoStudioTypes").DemoStudioStep[];
+						};
+				  }
+				| { success: false; error: string }
+			>;
+			pickImportFolder: () => Promise<
+				| { success: true; path: string }
+				| { success: false; canceled?: boolean; error?: string }
+			>;
+			pickElectronApp: () => Promise<
+				| { success: true; path: string }
+				| { success: false; canceled?: boolean; error?: string }
+			>;
+			pickExportFolder: () => Promise<
+				| { success: true; path: string }
+				| { success: false; canceled?: boolean; error?: string }
+			>;
+			pickExportZip: (
+				defaultName?: string,
+			) => Promise<
+				| { success: true; path: string }
+				| { success: false; canceled?: boolean; error?: string }
+			>;
+			launchSession: (config?: {
+				url?: string;
+				browserSettings?: import("../src/shared/demoStudioTypes").DemoStudioSettings["browser"];
+			}) => Promise<
+				| {
+						success: true;
+						state: import("../src/shared/demoStudioTypes").DemoStudioSessionState;
+				  }
+				| { success: false; error: string }
+			>;
+			closeSession: () => Promise<
+				| {
+						success: true;
+						state: import("../src/shared/demoStudioTypes").DemoStudioSessionState;
+				  }
+				| { success: false; error: string }
+			>;
+			getSessionState: () => Promise<
+				| {
+						success: true;
+						state: import("../src/shared/demoStudioTypes").DemoStudioSessionState;
+				  }
+				| { success: false; error: string }
+			>;
+			setSessionMode: (modes: { pickMode?: boolean; recordMode?: boolean }) => Promise<
+				| {
+						success: true;
+						state: import("../src/shared/demoStudioTypes").DemoStudioSessionState;
+				  }
+				| { success: false; error: string }
+			>;
+			gotoUrl: (url: string) => Promise<
+				| {
+						success: true;
+						state: import("../src/shared/demoStudioTypes").DemoStudioSessionState;
+				  }
+				| { success: false; error: string }
+			>;
+			replayStep: (
+				step: import("../src/shared/demoStudioTypes").DemoStudioStep,
+				options?: { defaults?: Record<string, string>; vars?: Record<string, string> },
+			) => Promise<
+				| {
+						success: true;
+						state: import("../src/shared/demoStudioTypes").DemoStudioSessionState;
+				  }
+				| { success: false; error: string }
+			>;
+			replayStage: (
+				steps: import("../src/shared/demoStudioTypes").DemoStudioStep[],
+				options?: { defaults?: Record<string, string>; vars?: Record<string, string> },
+			) => Promise<
+				| {
+						success: true;
+						state: import("../src/shared/demoStudioTypes").DemoStudioSessionState;
+				  }
+				| { success: false; error: string }
+			>;
+			runProject: (request: {
+				projectDir?: string;
+				project?: import("../src/shared/demoStudioTypes").DemoStudioProject;
+				stageName?: string;
+				vars?: Record<string, string>;
+				buildOptions?: {
+					width?: number;
+					height?: number;
+					fps?: number;
+					autoZoom?: boolean;
+					populateCaptions?: boolean;
+					cursorStyle?: string;
+					cursorClickEffect?: string;
+					padding?: number;
+					borderRadius?: number;
+					wallpaper?: string;
+					demoWorkspaceId?: string;
+					demoYamlPath?: string;
+				};
+			}) => Promise<{ success: true; runId: string } | { success: false; error: string }>;
+			cancelRun: (
+				runId?: string,
+			) => Promise<{ success: true; canceled: boolean } | { success: false; error: string }>;
+			getPlaywrightStatus: () => Promise<
+				| {
+						success: true;
+						status: import("../src/shared/demoStudioTypes").DemoStudioPlaywrightStatus;
+				  }
+				| { success: false; error: string }
+			>;
+			installPlaywrightChromium: () => Promise<
+				| {
+						success: true;
+						status: import("../src/shared/demoStudioTypes").DemoStudioPlaywrightStatus;
+				  }
+				| { success: false; error: string }
+			>;
+			getKokoroStatus: () => Promise<
+				| {
+						success: true;
+						status: import("../src/shared/demoStudioTypes").DemoStudioKokoroStatus;
+				  }
+				| { success: false; error: string }
+			>;
+			ensureKokoroSetup: () => Promise<
+				| {
+						success: true;
+						status: import("../src/shared/demoStudioTypes").DemoStudioKokoroStatus;
+				  }
+				| { success: false; error: string }
+			>;
+			previewNarration: (input: {
+				text: string;
+				voice?: string;
+				speed?: number;
+			}) => Promise<
+				| { success: true; audioBase64: string; durationMs: number; warnings: string[] }
+				| { success: false; error: string }
+			>;
+			getOllamaStatus: (
+				baseUrl?: string,
+				requestedModel?: string,
+			) => Promise<
+				| {
+						success: true;
+						status: import("../src/shared/demoStudioTypes").DemoStudioOllamaStatus;
+				  }
+				| { success: false; error: string }
+			>;
+			streamNarration: (request: {
+				requestId?: string;
+				steps: Array<{
+					description: string;
+					action?: string;
+					command?: string;
+					durationMs?: number;
+				}>;
+				stepIndex?: number;
+				demoName?: string;
+				stageName?: string;
+				priorScripts?: string[];
+				tone?: string;
+				instructions?: string;
+				model?: string;
+				baseUrl?: string;
+			}) => Promise<
+				| { success: true; requestId: string; text: string; canceled?: boolean }
+				| { success: false; error: string }
+			>;
+			cancelOllamaStream: (
+				requestId?: string,
+			) => Promise<{ success: true; canceled: boolean } | { success: false; error: string }>;
+			onEvent: (
+				callback: (event: import("../src/shared/demoStudioTypes").DemoStudioEvent) => void,
+			) => () => void;
+		};
 	};
 }
 

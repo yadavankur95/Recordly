@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef } from "react";
+import { DemoStudioView } from "@/components/demo-studio/DemoStudioView";
 import { ErrorReportButton } from "@/components/feedback/ErrorReportButton";
 import { LocalizedError } from "@/components/feedback/LocalizedError";
 import { Button } from "@/components/ui/button";
@@ -58,6 +59,7 @@ export function DashboardGrid({
 	assignFolder,
 	selected,
 	openEntry,
+	onOpenProject,
 	hasActiveFilters,
 	hasContentFilters,
 	activeFolder,
@@ -101,6 +103,7 @@ export function DashboardGrid({
 	| "assignFolder"
 	| "selected"
 	| "openEntry"
+	| "onOpenProject"
 	| "hasActiveFilters"
 	| "hasContentFilters"
 	| "activeFolder"
@@ -118,6 +121,7 @@ export function DashboardGrid({
 		!isRaw &&
 		section !== "settings" &&
 		section !== "shared" &&
+		section !== "scripted-demos" &&
 		!showLibrarySkeleton &&
 		visible.length
 			? getProjectShareLookup(accountId)
@@ -126,14 +130,18 @@ export function DashboardGrid({
 		<>
 			<main
 				ref={scrollRef}
-				data-scroll-shadow-mode={section === "settings" ? undefined : scrollFade}
+				data-scroll-shadow-mode={
+					section === "settings" || section === "scripted-demos" ? undefined : scrollFade
+				}
 				className={
 					section === "settings"
 						? "dashboard-settings-page flex min-h-0 flex-1 flex-col overflow-hidden px-7 lg:px-10"
-						: "custom-scrollbar scroll-shadow scroll-shadow--vertical scroll-shadow--fade [--scroll-shadow-size:24px] min-h-0 flex-1 overflow-y-auto px-7 pb-10 lg:px-10"
+						: section === "scripted-demos"
+							? "flex min-h-0 flex-1 flex-col overflow-hidden"
+							: "custom-scrollbar scroll-shadow scroll-shadow--vertical scroll-shadow--fade [--scroll-shadow-size:24px] min-h-0 flex-1 overflow-y-auto px-7 pb-10 lg:px-10"
 				}
 			>
-				{error && (
+				{error && section !== "scripted-demos" && (
 					<div className="mb-4 rounded-xl border border-danger/20 bg-danger/5 p-4 text-sm">
 						<p role="alert" className="text-danger">
 							{projectLoadError(error).title}
@@ -168,43 +176,53 @@ export function DashboardGrid({
 						</details>
 					</div>
 				)}
-				{isRaw && rawError && section !== "settings" && section !== "shared" && (
-					<div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-danger/20 bg-danger/5 p-4">
-						<p role="alert" className="text-sm text-danger">
-							<LocalizedError error={rawError} />{" "}
-							<ErrorReportButton error={rawError} context="raw-library" />
-						</p>
-						<Button
-							variant="secondary"
-							disabled={rawLoading}
-							onClick={() => void refreshRaw()}
-						>
-							{rawLoading ? uiText("ui.retrying") : uiText("ui.retryLoadingRawFiles")}
-						</Button>
-					</div>
-				)}
-				{!isRaw && libraryError && section !== "settings" && section !== "shared" && (
-					<div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-danger/20 bg-danger/5 p-4">
-						<div role="alert" className="min-w-0 text-sm text-danger">
-							<LocalizedError
-								error={libraryError}
-								summary={uiText("ui.couldNotLoadProjects")}
-							/>
-							<ErrorReportButton error={libraryError} context="project-library" />
-						</div>
-						{onRetryLibraryLoad && (
+				{isRaw &&
+					rawError &&
+					section !== "settings" &&
+					section !== "shared" &&
+					section !== "scripted-demos" && (
+						<div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-danger/20 bg-danger/5 p-4">
+							<p role="alert" className="text-sm text-danger">
+								<LocalizedError error={rawError} />{" "}
+								<ErrorReportButton error={rawError} context="raw-library" />
+							</p>
 							<Button
 								variant="secondary"
-								disabled={loading}
-								onClick={() => void onRetryLibraryLoad()}
+								disabled={rawLoading}
+								onClick={() => void refreshRaw()}
 							>
-								{loading
+								{rawLoading
 									? uiText("ui.retrying")
-									: uiText("ui.retryLoadingProjects")}
+									: uiText("ui.retryLoadingRawFiles")}
 							</Button>
-						)}
-					</div>
-				)}
+						</div>
+					)}
+				{!isRaw &&
+					libraryError &&
+					section !== "settings" &&
+					section !== "shared" &&
+					section !== "scripted-demos" && (
+						<div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-danger/20 bg-danger/5 p-4">
+							<div role="alert" className="min-w-0 text-sm text-danger">
+								<LocalizedError
+									error={libraryError}
+									summary={uiText("ui.couldNotLoadProjects")}
+								/>
+								<ErrorReportButton error={libraryError} context="project-library" />
+							</div>
+							{onRetryLibraryLoad && (
+								<Button
+									variant="secondary"
+									disabled={loading}
+									onClick={() => void onRetryLibraryLoad()}
+								>
+									{loading
+										? uiText("ui.retrying")
+										: uiText("ui.retryLoadingProjects")}
+								</Button>
+							)}
+						</div>
+					)}
 				{section === "projects" &&
 					!hasActiveFilters &&
 					authToken &&
@@ -220,7 +238,9 @@ export function DashboardGrid({
 				{section === "projects" && !hasActiveFilters && (
 					<h2 className="mb-4 text-lg font-medium text-foreground">{uiText("ui.all")}</h2>
 				)}
-				{section === "settings" ? (
+				{section === "scripted-demos" ? (
+					<DemoStudioView onOpenRecordlyProject={onOpenProject} />
+				) : section === "settings" ? (
 					<DashboardSettings
 						key={settingsRequest}
 						initialCategory={settingsCategory}

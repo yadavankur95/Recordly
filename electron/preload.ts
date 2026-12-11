@@ -1,5 +1,17 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { CaptionModelDownloadProgress, CaptionModelId } from "../src/shared/captionModels";
+import type {
+	DemoStudioEvent,
+	DemoStudioKokoroStatus,
+	DemoStudioOllamaStatus,
+	DemoStudioPlaywrightStatus,
+	DemoStudioProject,
+	DemoStudioProjectSummary,
+	DemoStudioSessionState,
+	DemoStudioSettings,
+	DemoStudioStage,
+	DemoStudioStep,
+} from "../src/shared/demoStudioTypes";
 import type { CloudBillingInput } from "../src/types/cloudBilling";
 import type { HudOverlayRegion } from "./hudOverlayBounds";
 import type { RecordingSessionData } from "./ipc/types";
@@ -1372,5 +1384,249 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		const listener = (_event: Electron.IpcRendererEvent, seconds: number) => callback(seconds);
 		ipcRenderer.on("countdown-tick", listener);
 		return () => ipcRenderer.removeListener("countdown-tick", listener);
+	},
+	demoRunner: {
+		listProjects: () =>
+			ipcRenderer.invoke("demo-runner:list-projects") as Promise<
+				| { success: true; projects: DemoStudioProjectSummary[] }
+				| { success: false; error: string }
+			>,
+		createProject: (input: {
+			name: string;
+			description?: string;
+			defaults?: Record<string, string>;
+			settings?: DemoStudioSettings;
+			replaySettings?: DemoStudioSettings;
+			linkedRecordlyProjectPath?: string;
+			stages?: Array<{
+				name: string;
+				title?: string;
+				requiresAuth?: boolean;
+				collapsed?: boolean;
+				narration?: DemoStudioStage["narration"];
+				defaults?: Record<string, string>;
+				steps?: DemoStudioStep[];
+			}>;
+		}) =>
+			ipcRenderer.invoke("demo-runner:create-project", input) as Promise<
+				| { success: true; project: DemoStudioProject; warnings: string[] }
+				| { success: false; error: string }
+			>,
+		loadProject: (projectDirOrManifestPath: string) =>
+			ipcRenderer.invoke("demo-runner:load-project", projectDirOrManifestPath) as Promise<
+				{ success: true; project: DemoStudioProject } | { success: false; error: string }
+			>,
+		saveProject: (project: DemoStudioProject) =>
+			ipcRenderer.invoke("demo-runner:save-project", project) as Promise<
+				| { success: true; project: DemoStudioProject; warnings: string[] }
+				| { success: false; error: string }
+			>,
+		deleteProject: (projectDir: string) =>
+			ipcRenderer.invoke("demo-runner:delete-project", projectDir) as Promise<
+				{ success: true } | { success: false; error: string }
+			>,
+		importProject: (
+			sourceDirOrManifestPath: string,
+			options?: { name?: string; linkedRecordlyProjectPath?: string },
+		) =>
+			ipcRenderer.invoke(
+				"demo-runner:import-project",
+				sourceDirOrManifestPath,
+				options,
+			) as Promise<
+				| { success: true; project: DemoStudioProject; warnings: string[] }
+				| { success: false; error: string }
+			>,
+		exportFolder: (
+			projectOrDir: string | DemoStudioProject,
+			targetDir: string,
+			options?: { includeMetadata?: boolean },
+		) =>
+			ipcRenderer.invoke(
+				"demo-runner:export-folder",
+				projectOrDir,
+				targetDir,
+				options,
+			) as Promise<
+				| { success: true; targetDir: string; files: string[]; warnings: string[] }
+				| { success: false; error: string }
+			>,
+		exportZip: (
+			projectOrDir: string | DemoStudioProject,
+			targetZipPath: string,
+			options?: { includeMetadata?: boolean; rootFolderName?: string },
+		) =>
+			ipcRenderer.invoke(
+				"demo-runner:export-zip",
+				projectOrDir,
+				targetZipPath,
+				options,
+			) as Promise<
+				| { success: true; zipPath: string; warnings: string[] }
+				| { success: false; error: string }
+			>,
+		serializeStageYaml: (stage: DemoStudioStage) =>
+			ipcRenderer.invoke("demo-runner:serialize-stage-yaml", stage) as Promise<
+				{ success: true; yaml: string } | { success: false; error: string }
+			>,
+		parseStageYaml: (yamlSource: string) =>
+			ipcRenderer.invoke("demo-runner:parse-stage-yaml", yamlSource) as Promise<
+				| {
+						success: true;
+						stage: {
+							name: string;
+							requiresAuth?: boolean;
+							defaults?: Record<string, string>;
+							narration?: DemoStudioStage["narration"];
+							steps: DemoStudioStep[];
+						};
+				  }
+				| { success: false; error: string }
+			>,
+		pickImportFolder: () =>
+			ipcRenderer.invoke("demo-runner:pick-import-folder") as Promise<
+				| { success: true; path: string }
+				| { success: false; canceled?: boolean; error?: string }
+			>,
+		pickElectronApp: () =>
+			ipcRenderer.invoke("demo-runner:pick-electron-app") as Promise<
+				| { success: true; path: string }
+				| { success: false; canceled?: boolean; error?: string }
+			>,
+		pickExportFolder: () =>
+			ipcRenderer.invoke("demo-runner:pick-export-folder") as Promise<
+				| { success: true; path: string }
+				| { success: false; canceled?: boolean; error?: string }
+			>,
+		pickExportZip: (defaultName?: string) =>
+			ipcRenderer.invoke("demo-runner:pick-export-zip", defaultName) as Promise<
+				| { success: true; path: string }
+				| { success: false; canceled?: boolean; error?: string }
+			>,
+		launchSession: (config?: {
+			url?: string;
+			browserSettings?: DemoStudioSettings["browser"];
+		}) =>
+			ipcRenderer.invoke("demo-runner:session-launch", config) as Promise<
+				{ success: true; state: DemoStudioSessionState } | { success: false; error: string }
+			>,
+		closeSession: () =>
+			ipcRenderer.invoke("demo-runner:session-close") as Promise<
+				{ success: true; state: DemoStudioSessionState } | { success: false; error: string }
+			>,
+		getSessionState: () =>
+			ipcRenderer.invoke("demo-runner:session-state") as Promise<
+				{ success: true; state: DemoStudioSessionState } | { success: false; error: string }
+			>,
+		setSessionMode: (modes: { pickMode?: boolean; recordMode?: boolean }) =>
+			ipcRenderer.invoke("demo-runner:session-set-mode", modes) as Promise<
+				{ success: true; state: DemoStudioSessionState } | { success: false; error: string }
+			>,
+		gotoUrl: (url: string) =>
+			ipcRenderer.invoke("demo-runner:session-goto", url) as Promise<
+				{ success: true; state: DemoStudioSessionState } | { success: false; error: string }
+			>,
+		replayStep: (
+			step: DemoStudioStep,
+			options?: { defaults?: Record<string, string>; vars?: Record<string, string> },
+		) =>
+			ipcRenderer.invoke("demo-runner:replay-step", step, options) as Promise<
+				{ success: true; state: DemoStudioSessionState } | { success: false; error: string }
+			>,
+		replayStage: (
+			steps: DemoStudioStep[],
+			options?: { defaults?: Record<string, string>; vars?: Record<string, string> },
+		) =>
+			ipcRenderer.invoke("demo-runner:replay-stage", steps, options) as Promise<
+				{ success: true; state: DemoStudioSessionState } | { success: false; error: string }
+			>,
+		runProject: (request: {
+			projectDir?: string;
+			project?: DemoStudioProject;
+			stageName?: string;
+			vars?: Record<string, string>;
+			buildOptions?: {
+				width?: number;
+				height?: number;
+				fps?: number;
+				autoZoom?: boolean;
+				populateCaptions?: boolean;
+				cursorStyle?: string;
+				cursorClickEffect?: string;
+				padding?: number;
+				borderRadius?: number;
+				wallpaper?: string;
+				demoWorkspaceId?: string;
+				demoYamlPath?: string;
+			};
+		}) =>
+			ipcRenderer.invoke("demo-runner:run-project", request) as Promise<
+				{ success: true; runId: string } | { success: false; error: string }
+			>,
+		cancelRun: (runId?: string) =>
+			ipcRenderer.invoke("demo-runner:cancel-run", runId) as Promise<
+				{ success: true; canceled: boolean } | { success: false; error: string }
+			>,
+		getPlaywrightStatus: () =>
+			ipcRenderer.invoke("demo-runner:playwright-status") as Promise<
+				| { success: true; status: DemoStudioPlaywrightStatus }
+				| { success: false; error: string }
+			>,
+		installPlaywrightChromium: () =>
+			ipcRenderer.invoke("demo-runner:playwright-install") as Promise<
+				| { success: true; status: DemoStudioPlaywrightStatus }
+				| { success: false; error: string }
+			>,
+		getKokoroStatus: () =>
+			ipcRenderer.invoke("demo-runner:kokoro-status") as Promise<
+				| { success: true; status: DemoStudioKokoroStatus }
+				| { success: false; error: string }
+			>,
+		ensureKokoroSetup: () =>
+			ipcRenderer.invoke("demo-runner:kokoro-setup") as Promise<
+				| { success: true; status: DemoStudioKokoroStatus }
+				| { success: false; error: string }
+			>,
+		previewNarration: (input: { text: string; voice?: string; speed?: number }) =>
+			ipcRenderer.invoke("demo-runner:preview-narration", input) as Promise<
+				| { success: true; audioBase64: string; durationMs: number; warnings: string[] }
+				| { success: false; error: string }
+			>,
+		getOllamaStatus: (baseUrl?: string, requestedModel?: string) =>
+			ipcRenderer.invoke("demo-runner:ollama-status", baseUrl, requestedModel) as Promise<
+				| { success: true; status: DemoStudioOllamaStatus }
+				| { success: false; error: string }
+			>,
+		streamNarration: (request: {
+			requestId?: string;
+			steps: Array<{
+				description: string;
+				action?: string;
+				command?: string;
+				durationMs?: number;
+			}>;
+			stepIndex?: number;
+			demoName?: string;
+			stageName?: string;
+			priorScripts?: string[];
+			tone?: string;
+			instructions?: string;
+			model?: string;
+			baseUrl?: string;
+		}) =>
+			ipcRenderer.invoke("demo-runner:ollama-stream", request) as Promise<
+				| { success: true; requestId: string; text: string; canceled?: boolean }
+				| { success: false; error: string }
+			>,
+		cancelOllamaStream: (requestId?: string) =>
+			ipcRenderer.invoke("demo-runner:ollama-cancel", requestId) as Promise<
+				{ success: true; canceled: boolean } | { success: false; error: string }
+			>,
+		onEvent: (callback: (event: DemoStudioEvent) => void) => {
+			const listener = (_event: Electron.IpcRendererEvent, payload: DemoStudioEvent) =>
+				callback(payload);
+			ipcRenderer.on("demo-runner:event", listener);
+			return () => ipcRenderer.removeListener("demo-runner:event", listener);
+		},
 	},
 });

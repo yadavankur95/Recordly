@@ -343,6 +343,7 @@ export function useDashboardModel({
 		setSort,
 		section,
 		setSection,
+		isScriptedDemos: section === "scripted-demos",
 		busy,
 		folders,
 		save,

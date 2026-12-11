@@ -23,7 +23,9 @@ export function Dashboard(props: DashboardProps) {
 	const { open } = props;
 	useEffect(() => {
 		if (!open) return;
-		const kind = /^(projects|raw|shared|settings)$/.test(section) ? section : "folder";
+		const kind = /^(projects|raw|shared|settings|scripted-demos)$/.test(section)
+			? section
+			: "folder";
 		recordAppDiagnostic(`Home section shown kind=${kind}`);
 		const operation = beginAppOperation("home.show-section");
 		operation.step(kind);
@@ -55,7 +57,12 @@ export function Dashboard(props: DashboardProps) {
 												? uiText("ui.settings")
 												: model.section === "shared"
 													? uiText("ui.sharedLinks")
-													: uiText("ui.library"))}
+													: model.section === "scripted-demos"
+														? uiText(
+																"ui.scriptedDemos",
+																"Scripted Demos",
+															)
+														: uiText("ui.library"))}
 									</span>
 								</div>
 								<div className="sliding-highlight-group flex items-center gap-3">
@@ -99,22 +106,24 @@ export function Dashboard(props: DashboardProps) {
 							<div className="flex min-h-0 flex-1">
 								<DashboardSidebar {...view} />
 								<Card className="app-frame-surface my-3 mr-3 flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden rounded-3xl bg-surface p-0 shadow-sm">
-									{model.section !== "settings" && model.section !== "shared" && (
-										<>
-											<DashboardAnnouncements
-												config={props.announcementConfig}
-											/>
-											<DashboardToolbar
-												{...view}
-												title={model.activeFolder?.name}
-												count={model.visible.length}
-											/>
-											<DashboardFilters
-												{...view}
-												onCleanup={() => model.setCleanupOpen(true)}
-											/>
-										</>
-									)}
+									{model.section !== "settings" &&
+										model.section !== "shared" &&
+										model.section !== "scripted-demos" && (
+											<>
+												<DashboardAnnouncements
+													config={props.announcementConfig}
+												/>
+												<DashboardToolbar
+													{...view}
+													title={model.activeFolder?.name}
+													count={model.visible.length}
+												/>
+												<DashboardFilters
+													{...view}
+													onCleanup={() => model.setCleanupOpen(true)}
+												/>
+											</>
+										)}
 									<DashboardGrid {...view} />
 								</Card>
 							</div>

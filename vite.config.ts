@@ -170,6 +170,11 @@ export default defineConfig(({ mode }) => ({
 							// Shortcut of `build.lib.entry`.
 							entry: "electron/main.ts",
 							vite: {
+								resolve: {
+									alias: {
+										"@": path.resolve(__dirname, "src"),
+									},
+								},
 								build: {
 									lib: {
 										entry: "electron/main.ts",
@@ -181,6 +186,14 @@ export default defineConfig(({ mode }) => ({
 											"ffmpeg-static",
 											"uiohook-napi",
 											"sherpa-onnx-node",
+											"node-pty",
+											"playwright",
+											"kokoro-js",
+											"@huggingface/transformers",
+											"onnxruntime-node",
+											"phonemizer",
+											"zod",
+											"js-yaml",
 										],
 										output: {
 											format: "cjs",

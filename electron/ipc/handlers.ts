@@ -8,6 +8,7 @@ import { registerCapturePickerHandlers } from "./register/capturePicker";
 import { registerClipboardHandlers } from "./register/clipboard";
 import { registerCloudBillingHandlers } from "./register/cloudBilling";
 import { registerCloudShareHandlers } from "./register/cloudShare";
+import { registerDemoRunnerHandlers } from "./register/demoRunner";
 import { registerExportHandlers } from "./register/export";
 import { registerExportDiagnosticHandlers } from "./register/exportDiagnostics";
 import { registerGifOptimizationHandlers } from "./register/gifOptimization";
@@ -34,6 +35,7 @@ import {
 export { cleanupAllExportStreams } from "./export/exportStream";
 export { cleanupNativeVideoExportSessions } from "./export/native-video";
 export { killLinuxPortalCaptureProcess } from "./recording/linuxPortal";
+export { cleanupDemoStudio } from "./register/demoRunner";
 
 /** Returns the currently selected source ID for setDisplayMediaRequestHandler */
 export function getSelectedSourceId(): string | null {
@@ -90,4 +92,5 @@ export function registerIpcHandlers(
 	registerCloudBillingHandlers();
 	registerProjectHandlers();
 	registerSettingsHandlers();
+	registerDemoRunnerHandlers();
 }

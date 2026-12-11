@@ -15,6 +15,8 @@
     "node_modules/ffprobe-static/**",
     "node_modules/uiohook-napi/**",
     "node_modules/sherpa-onnx-*/**",
+    "node_modules/node-pty/**",
+    "node_modules/onnxruntime-node/**",
     "electron/native/bin/**"
   ],
   "productName": "Recordly",

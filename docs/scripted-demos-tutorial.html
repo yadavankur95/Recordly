@@ -1,0 +1,2393 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>Recordly — Scripted Demos E2E Interactive Guide</title>
+	<style>
+		:root {
+			--bg: #0b0d12;
+			--surface: #12151d;
+			--surface-2: #181c26;
+			--surface-3: #1f2431;
+			--border: rgba(255, 255, 255, 0.09);
+			--border-strong: rgba(255, 255, 255, 0.16);
+			--fg: #f3f4f6;
+			--muted: #94a3b8;
+			--accent: #3b82f6;
+			--accent-soft: rgba(59, 130, 246, 0.14);
+			--accent-border: rgba(59, 130, 246, 0.45);
+			--danger: #ef4444;
+			--danger-soft: rgba(239, 68, 68, 0.15);
+			--amber: #f59e0b;
+			--amber-soft: rgba(245, 158, 11, 0.14);
+			--emerald: #10b981;
+			--emerald-soft: rgba(16, 185, 129, 0.14);
+			--sky: #38bdf8;
+			--sky-soft: rgba(56, 189, 248, 0.14);
+			--violet: #a78bfa;
+			--violet-soft: rgba(167, 139, 250, 0.15);
+			--font-sans: "DM Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+			--font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+		}
+
+		* {
+			box-sizing: border-box;
+		}
+
+		html,
+		body {
+			margin: 0;
+			padding: 0;
+			height: 100%;
+			background: var(--bg);
+			color: var(--fg);
+			font-family: var(--font-sans);
+			font-size: 13px;
+			line-height: 1.45;
+			-webkit-font-smoothing: antialiased;
+		}
+
+		button,
+		input,
+		select,
+		textarea {
+			font-family: inherit;
+			color: inherit;
+		}
+
+		/* Tour Header Bar */
+		.tour-bar {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 12px;
+			padding: 10px 16px;
+			background: linear-gradient(90deg, rgba(59, 130, 246, 0.14), rgba(16, 185, 129, 0.08));
+			border-bottom: 1px solid var(--border-strong);
+		}
+
+		.tour-brand {
+			display: flex;
+			align-items: center;
+			gap: 10px;
+			min-width: 0;
+		}
+
+		.tour-pill {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			padding: 3px 9px;
+			border-radius: 999px;
+			background: var(--accent-soft);
+			border: 1px solid var(--accent-border);
+			color: #93c5fd;
+			font-size: 11px;
+			font-weight: 600;
+			white-space: nowrap;
+		}
+
+		.tour-steps-strip {
+			display: flex;
+			align-items: center;
+			gap: 4px;
+			flex-wrap: wrap;
+		}
+
+		.tour-step-dot {
+			border: 1px solid var(--border);
+			background: var(--surface-2);
+			color: var(--muted);
+			border-radius: 8px;
+			padding: 4px 8px;
+			font-size: 11px;
+			font-weight: 600;
+			cursor: pointer;
+			transition: all 0.15s ease;
+		}
+
+		.tour-step-dot:hover {
+			border-color: var(--border-strong);
+			color: var(--fg);
+		}
+
+		.tour-step-dot.active {
+			background: var(--accent);
+			border-color: var(--accent);
+			color: #fff;
+		}
+
+		.tour-step-dot.done {
+			border-color: rgba(16, 185, 129, 0.45);
+			color: #6ee7b7;
+		}
+
+		.tour-actions {
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			flex-shrink: 0;
+		}
+
+		/* Tour Spotlight Banner */
+		.tour-callout {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 16px;
+			padding: 10px 16px;
+			background: var(--surface);
+			border-bottom: 1px solid var(--border);
+		}
+
+		.tour-callout-copy {
+			display: flex;
+			align-items: flex-start;
+			gap: 12px;
+			min-width: 0;
+			flex: 1;
+		}
+
+		.tour-num {
+			width: 26px;
+			height: 26px;
+			border-radius: 8px;
+			background: var(--accent);
+			color: #fff;
+			font-weight: 700;
+			font-size: 12px;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			flex-shrink: 0;
+			margin-top: 1px;
+		}
+
+		.tour-title {
+			font-weight: 700;
+			font-size: 13px;
+			color: var(--fg);
+			margin: 0 0 2px;
+		}
+
+		.tour-desc {
+			margin: 0;
+			font-size: 12px;
+			color: var(--muted);
+		}
+
+		.tour-try-btn {
+			padding: 6px 12px;
+			border-radius: 10px;
+			border: 1px solid var(--accent-border);
+			background: var(--accent-soft);
+			color: #93c5fd;
+			font-size: 12px;
+			font-weight: 600;
+			cursor: pointer;
+			white-space: nowrap;
+		}
+
+		.tour-try-btn:hover {
+			background: rgba(59, 130, 246, 0.24);
+		}
+
+		/* Spotlight Ring for Guided Elements */
+		[data-tour-id].tour-highlight {
+			position: relative;
+			box-shadow: 0 0 0 2px #3b82f6, 0 0 0 6px rgba(59, 130, 246, 0.25) !important;
+			border-color: #60a5fa !important;
+			animation: tourPulse 1.8s infinite;
+			z-index: 5;
+		}
+
+		@keyframes tourPulse {
+			0%, 100% {
+				box-shadow: 0 0 0 2px #3b82f6, 0 0 0 5px rgba(59, 130, 246, 0.25);
+			}
+			50% {
+				box-shadow: 0 0 0 2px #60a5fa, 0 0 0 9px rgba(59, 130, 246, 0.12);
+			}
+		}
+
+		/* Main App Shell (mirrors Dashboard.tsx + DashboardSidebar.tsx) */
+		.app-viewport {
+			display: flex;
+			flex-direction: column;
+			height: 100vh;
+			overflow: hidden;
+		}
+
+		.recordly-shell {
+			flex: 1;
+			min-height: 0;
+			display: flex;
+			flex-direction: column;
+			background: var(--bg);
+		}
+
+		.app-frame-header {
+			height: 44px;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			padding: 0 16px;
+			border-bottom: 1px solid var(--border);
+			background: var(--bg);
+			flex-shrink: 0;
+		}
+
+		.traffic-lights {
+			display: flex;
+			align-items: center;
+			gap: 7px;
+		}
+
+		.tl {
+			width: 11px;
+			height: 11px;
+			border-radius: 999px;
+			display: inline-block;
+		}
+
+		.tl.red { background: #ff5f57; }
+		.tl.yellow { background: #febc2e; }
+		.tl.green { background: #28c840; }
+
+		.shell-body {
+			flex: 1;
+			min-height: 0;
+			display: flex;
+		}
+
+		/* Sidebar */
+		.sidebar {
+			width: 212px;
+			flex-shrink: 0;
+			padding: 12px 14px 18px;
+			display: flex;
+			flex-direction: column;
+			gap: 14px;
+		}
+
+		.btn {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+			border-radius: 10px;
+			border: 1px solid transparent;
+			font-size: 12px;
+			font-weight: 500;
+			cursor: pointer;
+			transition: all 0.15s ease;
+			padding: 0 10px;
+			height: 32px;
+			background: transparent;
+			color: var(--fg);
+			white-space: nowrap;
+		}
+
+		.btn:disabled {
+			opacity: 0.45;
+			cursor: not-allowed;
+		}
+
+		.btn-primary {
+			background: var(--accent);
+			color: #fff;
+		}
+
+		.btn-primary:hover:not(:disabled) {
+			background: #2563eb;
+		}
+
+		.btn-secondary {
+			background: var(--surface-3);
+			border-color: var(--border);
+		}
+
+		.btn-secondary:hover:not(:disabled) {
+			background: #282e3e;
+		}
+
+		.btn-outline {
+			border-color: var(--border-strong);
+			background: rgba(255, 255, 255, 0.02);
+		}
+
+		.btn-outline:hover:not(:disabled) {
+			background: rgba(255, 255, 255, 0.06);
+		}
+
+		.btn-ghost {
+			color: var(--muted);
+		}
+
+		.btn-ghost:hover:not(:disabled) {
+			background: rgba(255, 255, 255, 0.06);
+			color: var(--fg);
+		}
+
+		.btn-danger {
+			background: var(--danger);
+			color: #fff;
+		}
+
+		.btn-danger-ghost {
+			color: #f87171;
+		}
+
+		.btn-danger-ghost:hover:not(:disabled) {
+			background: var(--danger-soft);
+		}
+
+		.btn-sm {
+			height: 28px;
+			padding: 0 8px;
+			font-size: 11px;
+			border-radius: 8px;
+		}
+
+		.btn-xs {
+			height: 24px;
+			padding: 0 7px;
+			font-size: 11px;
+			border-radius: 7px;
+		}
+
+		.btn-icon {
+			width: 26px;
+			height: 26px;
+			padding: 0;
+		}
+
+		.nav-item {
+			width: 100%;
+			justify-content: flex-start;
+			height: 34px;
+			padding: 0 10px;
+			border-radius: 10px;
+			color: var(--muted);
+			font-size: 13px;
+		}
+
+		.nav-item.active {
+			background: var(--surface-2);
+			color: var(--fg);
+			font-weight: 600;
+		}
+
+		.sidebar-folders {
+			margin-top: 12px;
+			font-size: 12px;
+			color: var(--muted);
+		}
+
+		.folder-pill {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			padding: 6px 8px;
+			border-radius: 8px;
+			margin-top: 4px;
+			color: var(--muted);
+		}
+
+		.folder-dot {
+			width: 8px;
+			height: 8px;
+			border-radius: 999px;
+		}
+
+		/* Main Card Surface (mirrors Dashboard.tsx Card) */
+		.main-card {
+			flex: 1;
+			min-width: 0;
+			min-height: 0;
+			margin: 10px 12px 10px 0;
+			border-radius: 22px;
+			background: var(--surface);
+			border: 1px solid var(--border);
+			display: flex;
+			flex-direction: column;
+			overflow: hidden;
+		}
+
+		/* DemoStudioView Layout */
+		.studio-view {
+			flex: 1;
+			min-height: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			padding: 14px;
+			position: relative;
+		}
+
+		.studio-topbar {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+			padding: 9px 12px;
+			border-radius: 16px;
+			border: 1px solid var(--border);
+			background: rgba(24, 28, 38, 0.65);
+		}
+
+		.topbar-group {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 6px;
+		}
+
+		.input,
+		.select,
+		.textarea {
+			background: var(--surface-2);
+			border: 1px solid var(--border-strong);
+			border-radius: 9px;
+			color: var(--fg);
+			font-size: 12px;
+			outline: none;
+		}
+
+		.input,
+		.select {
+			height: 30px;
+			padding: 0 9px;
+		}
+
+		.input:focus,
+		.select:focus,
+		.textarea:focus {
+			border-color: var(--accent);
+		}
+
+		.textarea {
+			width: 100%;
+			padding: 8px 10px;
+			resize: vertical;
+			line-height: 1.5;
+		}
+
+		.mono {
+			font-family: var(--font-mono);
+		}
+
+		.banner-amber {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 12px;
+			padding: 9px 12px;
+			border-radius: 12px;
+			border: 1px solid rgba(245, 158, 11, 0.4);
+			background: var(--amber-soft);
+			font-size: 12px;
+		}
+
+		.session-bar {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			padding: 6px 10px;
+			border-radius: 12px;
+			border: 1px solid var(--border);
+			background: var(--surface-2);
+		}
+
+		.progress-track {
+			height: 6px;
+			border-radius: 999px;
+			background: rgba(255, 255, 255, 0.12);
+			overflow: hidden;
+			margin-top: 5px;
+		}
+
+		.progress-fill {
+			height: 100%;
+			background: var(--accent);
+			transition: width 0.25s ease;
+		}
+
+		/* 3-Pane Studio Grid (exact 290px | 1fr | 320px from DemoStudioView.tsx) */
+		.studio-grid {
+			flex: 1;
+			min-height: 0;
+			display: grid;
+			grid-template-columns: 280px minmax(0, 1fr) 310px;
+			gap: 10px;
+		}
+
+		.pane {
+			display: flex;
+			flex-direction: column;
+			min-height: 0;
+			border-radius: 16px;
+			border: 1px solid var(--border);
+			background: rgba(24, 28, 38, 0.55);
+			overflow: hidden;
+		}
+
+		.pane-header {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+			padding: 9px 12px;
+			border-bottom: 1px solid var(--border);
+			flex-shrink: 0;
+		}
+
+		.pane-title {
+			font-size: 11px;
+			font-weight: 700;
+			text-transform: uppercase;
+			letter-spacing: 0.06em;
+			color: var(--muted);
+			margin: 0;
+		}
+
+		.pane-body {
+			flex: 1;
+			min-height: 0;
+			overflow-y: auto;
+			padding: 10px;
+		}
+
+		/* StageTree */
+		.stage-card {
+			border-radius: 12px;
+			border: 1px solid var(--border);
+			background: rgba(18, 21, 29, 0.7);
+			margin-bottom: 8px;
+			overflow: hidden;
+		}
+
+		.stage-card.active {
+			border-color: var(--accent-border);
+		}
+
+		.stage-head {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 6px;
+			padding: 7px 9px;
+			cursor: pointer;
+			background: rgba(255, 255, 255, 0.02);
+		}
+
+		.stage-name {
+			font-size: 12px;
+			font-weight: 600;
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			min-width: 0;
+		}
+
+		.badge {
+			display: inline-flex;
+			align-items: center;
+			padding: 1px 6px;
+			border-radius: 6px;
+			font-size: 10px;
+			font-weight: 700;
+			border: 1px solid transparent;
+			letter-spacing: 0.03em;
+		}
+
+		.badge-ui { background: var(--accent-soft); color: #93c5fd; border-color: rgba(59, 130, 246, 0.35); }
+		.badge-cli { background: var(--amber-soft); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+		.badge-wait { background: var(--sky-soft); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
+		.badge-auth { background: var(--violet-soft); color: #ddd6fe; border-color: rgba(167, 139, 250, 0.4); }
+		.badge-ok { background: var(--emerald-soft); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
+		.badge-warn { background: var(--amber-soft); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+
+		.stage-steps {
+			padding: 6px;
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+		}
+
+		.step-row {
+			display: flex;
+			align-items: center;
+			gap: 7px;
+			padding: 6px 8px;
+			border-radius: 9px;
+			border: 1px solid transparent;
+			background: rgba(255, 255, 255, 0.03);
+			cursor: pointer;
+			text-align: left;
+			width: 100%;
+		}
+
+		.step-row:hover {
+			background: rgba(255, 255, 255, 0.06);
+		}
+
+		.step-row.selected {
+			border-color: var(--accent-border);
+			background: var(--accent-soft);
+		}
+
+		.step-idx {
+			font-family: var(--font-mono);
+			font-size: 10px;
+			color: var(--muted);
+			width: 14px;
+			text-align: center;
+			flex-shrink: 0;
+		}
+
+		.step-text {
+			flex: 1;
+			min-width: 0;
+		}
+
+		.step-title {
+			font-size: 12px;
+			font-weight: 500;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		.step-sub {
+			font-size: 10px;
+			color: var(--muted);
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		.stage-add-row {
+			display: flex;
+			gap: 4px;
+			padding: 4px 6px 7px;
+		}
+
+		/* Inspector & Forms */
+		.tabs {
+			display: inline-flex;
+			background: var(--surface-2);
+			padding: 3px;
+			border-radius: 9px;
+			border: 1px solid var(--border);
+		}
+
+		.tab-btn {
+			border: 0;
+			background: transparent;
+			color: var(--muted);
+			font-size: 11px;
+			font-weight: 600;
+			padding: 4px 10px;
+			border-radius: 6px;
+			cursor: pointer;
+		}
+
+		.tab-btn.active {
+			background: var(--surface-3);
+			color: var(--fg);
+		}
+
+		.section-box {
+			border-radius: 12px;
+			border: 1px solid var(--border);
+			background: rgba(18, 21, 29, 0.55);
+			padding: 10px;
+			margin-bottom: 10px;
+		}
+
+		.section-box-title {
+			font-size: 11px;
+			font-weight: 600;
+			color: var(--fg);
+			margin-bottom: 8px;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+		}
+
+		.field-grid {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 8px;
+		}
+
+		.field-label {
+			display: block;
+			font-size: 11px;
+			color: var(--muted);
+			margin-bottom: 3px;
+		}
+
+		.candidate-chip {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			padding: 4px 8px;
+			border-radius: 8px;
+			border: 1px solid var(--border-strong);
+			background: var(--surface);
+			font-size: 11px;
+			cursor: pointer;
+			margin: 2px 4px 2px 0;
+		}
+
+		.candidate-chip:hover {
+			border-color: var(--accent);
+			background: var(--accent-soft);
+		}
+
+		/* Directive chips */
+		.directive-chip {
+			border: 1px solid var(--border-strong);
+			background: var(--surface);
+			color: var(--muted);
+			border-radius: 6px;
+			padding: 2px 6px;
+			font-family: var(--font-mono);
+			font-size: 10px;
+			cursor: pointer;
+		}
+
+		.directive-chip:hover {
+			border-color: var(--accent);
+			color: var(--fg);
+		}
+
+		/* Simulated Browser Capture Sandbox */
+		.capture-sim-box {
+			border-radius: 14px;
+			border: 1px solid var(--accent-border);
+			background: #0d111a;
+			overflow: hidden;
+			margin-bottom: 10px;
+		}
+
+		.capture-sim-bar {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+			padding: 6px 10px;
+			background: #141926;
+			border-bottom: 1px solid var(--border);
+			font-size: 11px;
+		}
+
+		.capture-sim-page {
+			padding: 12px;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 12px;
+			background: radial-gradient(circle at top right, rgba(59, 130, 246, 0.12), transparent 60%);
+		}
+
+		.sim-target {
+			transition: outline 0.12s ease;
+		}
+
+		.capture-sim-page.picking .sim-target:hover {
+			outline: 2px solid #f59e0b;
+			outline-offset: 2px;
+			cursor: crosshair;
+		}
+
+		/* Terminal MP4 Preview Box */
+		.terminal-preview {
+			border-radius: 10px;
+			background: #0f172a;
+			color: #e2e8f0;
+			border: 1px solid rgba(148, 163, 184, 0.25);
+			padding: 10px 12px;
+			font-family: var(--font-mono);
+			font-size: 11px;
+			line-height: 1.5;
+		}
+
+		.term-hl {
+			background: rgba(245, 158, 11, 0.22);
+			color: #fde047;
+			font-weight: 700;
+			padding: 0 3px;
+			border-radius: 3px;
+		}
+
+		/* Run Progress & Logs Drawer */
+		.run-drawer {
+			border-top: 1px solid var(--border);
+			border-radius: 12px;
+			background: rgba(24, 28, 38, 0.75);
+			padding: 8px 12px;
+			flex-shrink: 0;
+		}
+
+		.log-box {
+			margin-top: 6px;
+			max-height: 92px;
+			overflow-y: auto;
+			border-radius: 8px;
+			border: 1px solid var(--border);
+			background: rgba(11, 13, 18, 0.9);
+			padding: 6px 8px;
+			font-family: var(--font-mono);
+			font-size: 10.5px;
+		}
+
+		/* Popover / Modal Overlays */
+		.settings-popover {
+			position: absolute;
+			top: 60px;
+			right: 16px;
+			width: 360px;
+			border-radius: 14px;
+			border: 1px solid var(--border-strong);
+			background: var(--surface-2);
+			box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+			padding: 14px;
+			z-index: 30;
+		}
+
+		/* Recordly VideoEditor Preview View (Step 9 Result) */
+		.editor-view {
+			flex: 1;
+			min-height: 0;
+			display: flex;
+			flex-direction: column;
+			padding: 12px 14px;
+			gap: 10px;
+		}
+
+		.editor-stage {
+			flex: 1;
+			min-height: 0;
+			display: grid;
+			grid-template-columns: 1fr 270px;
+			gap: 10px;
+		}
+
+		.canvas-preview {
+			border-radius: 16px;
+			background: linear-gradient(135deg, #1d4ed8, #7c3aed 55%, #0f172a);
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			padding: 24px;
+			position: relative;
+			overflow: hidden;
+		}
+
+		.preview-frame {
+			width: 82%;
+			aspect-ratio: 16 / 9;
+			border-radius: 12px;
+			background: #0f172a;
+			border: 1px solid rgba(255, 255, 255, 0.18);
+			box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+			display: flex;
+			flex-direction: column;
+			overflow: hidden;
+			transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+			position: relative;
+		}
+
+		.preview-frame.zoomed {
+			transform: scale(1.22) translate(-6%, -4%);
+		}
+
+		.caption-pill {
+			position: absolute;
+			bottom: 14px;
+			left: 50%;
+			transform: translateX(-50%);
+			background: rgba(0, 0, 0, 0.78);
+			color: #fff;
+			padding: 4px 12px;
+			border-radius: 8px;
+			font-size: 12px;
+			font-weight: 600;
+			border: 1px solid rgba(255, 255, 255, 0.14);
+			white-space: nowrap;
+		}
+
+		.timeline-dock {
+			border-radius: 14px;
+			border: 1px solid var(--border);
+			background: var(--surface-2);
+			padding: 10px 12px;
+			display: flex;
+			flex-direction: column;
+			gap: 6px;
+		}
+
+		.track-row {
+			display: grid;
+			grid-template-columns: 110px 1fr;
+			align-items: center;
+			gap: 8px;
+			font-size: 11px;
+		}
+
+		.track-lane {
+			height: 24px;
+			border-radius: 7px;
+			background: rgba(255, 255, 255, 0.03);
+			border: 1px solid var(--border);
+			display: flex;
+			align-items: center;
+			gap: 3px;
+			padding: 2px;
+		}
+
+		.clip-block {
+			height: 100%;
+			border-radius: 5px;
+			display: flex;
+			align-items: center;
+			padding: 0 7px;
+			font-size: 10px;
+			font-weight: 600;
+			white-space: nowrap;
+			overflow: hidden;
+		}
+
+		/* Toast */
+		.toast-stack {
+			position: fixed;
+			bottom: 16px;
+			right: 16px;
+			display: flex;
+			flex-direction: column;
+			gap: 6px;
+			z-index: 60;
+			pointer-events: none;
+		}
+
+		.toast {
+			padding: 8px 12px;
+			border-radius: 10px;
+			background: var(--surface-3);
+			border: 1px solid var(--border-strong);
+			color: var(--fg);
+			font-size: 12px;
+			box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+		}
+
+		/* Reference Sheet Modal */
+		.modal-backdrop {
+			position: fixed;
+			inset: 0;
+			background: rgba(0, 0, 0, 0.65);
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			z-index: 50;
+			padding: 20px;
+		}
+
+		.modal-card {
+			width: 760px;
+			max-width: 100%;
+			max-height: 85vh;
+			overflow-y: auto;
+			border-radius: 18px;
+			border: 1px solid var(--border-strong);
+			background: var(--surface);
+			padding: 18px 20px;
+		}
+
+		.hidden {
+			display: none !important;
+		}
+	</style>
+</head>
+<body>
+	<div class="app-viewport">
+		<!-- Top Interactive Tutorial Guide Bar -->
+		<div class="tour-bar">
+			<div class="tour-brand">
+				<span class="tour-pill">Interactive E2E Guide</span>
+				<strong style="font-size: 13px">Scripted Demos in Recordly</strong>
+			</div>
+
+			<div class="tour-steps-strip" id="tourStepsStrip"></div>
+
+			<div class="tour-actions">
+				<button class="btn btn-outline btn-sm" id="openCheatSheetBtn">YAML &amp; Shortcuts</button>
+				<button class="btn btn-secondary btn-sm" id="tourPrevBtn">Prev</button>
+				<button class="btn btn-primary btn-sm" id="tourNextBtn">Next Step</button>
+			</div>
+		</div>
+
+		<!-- Active Step Callout -->
+		<div class="tour-callout">
+			<div class="tour-callout-copy">
+				<div class="tour-num" id="tourStepNum">1</div>
+				<div>
+					<h2 class="tour-title" id="tourStepTitle"></h2>
+					<p class="tour-desc" id="tourStepDesc"></p>
+				</div>
+			</div>
+			<button class="tour-try-btn" id="tourTryActionBtn">Simulate This Step</button>
+		</div>
+
+		<!-- Actual Recordly Dashboard + Scripted Demos Shell -->
+		<div class="recordly-shell">
+			<header class="app-frame-header">
+				<div style="display:flex;align-items:center;gap:14px;">
+					<div class="traffic-lights">
+						<span class="tl red"></span>
+						<span class="tl yellow"></span>
+						<span class="tl green"></span>
+					</div>
+					<span style="font-weight:600;font-size:13px;" id="headerSectionLabel">Scripted Demos</span>
+				</div>
+				<div style="display:flex;align-items:center;gap:8px;">
+					<button class="btn btn-ghost btn-sm" id="toggleModeViewBtn">Switch to Editor Preview</button>
+					<span class="badge badge-ok" id="headerBranchBadge">macOS · PixiJS + Playwright + node-pty</span>
+				</div>
+			</header>
+
+			<div class="shell-body">
+				<!-- DashboardSidebar.tsx -->
+				<aside class="sidebar">
+					<button class="btn btn-primary" style="width:100%;height:36px;font-weight:600;" onclick="showToast('Standard screen recording uses HUD; Scripted Demos runs automated YAML demos.')">
+						Record New
+					</button>
+					<nav style="display:flex;flex-direction:column;gap:4px;">
+						<button class="btn nav-item" onclick="showToast('Home shows your .recordly projects generated from both screen & scripted demos.')">Home</button>
+						<button class="btn nav-item" onclick="showToast('Shared Links manages cloud exports.')">Shared Links</button>
+						<button class="btn nav-item active" data-tour-id="nav-scripted" id="navScriptedBtn">Scripted Demos</button>
+					</nav>
+					<div class="sidebar-folders">
+						<div style="font-weight:600;color:var(--fg);padding-left:8px;">Folders</div>
+						<div class="folder-pill"><span class="folder-dot" style="background:#3b82f6"></span>Product Launches</div>
+						<div class="folder-pill"><span class="folder-dot" style="background:#10b981"></span>CLI Tutorials</div>
+					</div>
+					<div style="margin-top:auto;">
+						<button class="btn nav-item" onclick="openCheatSheet()">Guide &amp; YAML Spec</button>
+					</div>
+				</aside>
+
+				<!-- Dashboard.tsx Card -->
+				<main class="main-card">
+					<!-- STUDIO VIEW -->
+					<div class="studio-view" id="studioView">
+						<!-- Top Studio Bar (DemoStudioView.tsx) -->
+						<header class="studio-topbar" data-tour-id="topbar-projects">
+							<div class="topbar-group">
+								<select class="select" id="projectSelect" style="min-width:190px;"></select>
+								<button class="btn btn-primary btn-sm" id="newDemoBtn">+ New Demo</button>
+								<button class="btn btn-secondary btn-sm" id="importYamlBtn">Import demo.yaml</button>
+								<button class="btn btn-outline btn-sm" id="saveBtn">Saved</button>
+								<button class="btn btn-ghost btn-sm" onclick="showToast('Exported demo.yaml + stages/*.yaml folder')">Export Folder</button>
+								<button class="btn btn-ghost btn-sm" onclick="showToast('Exported portable .zip bundle')">Export .zip</button>
+							</div>
+
+							<div class="topbar-group">
+								<button class="btn btn-secondary btn-sm" data-tour-id="settings-btn" id="settingsBtn">Settings</button>
+								<button class="btn btn-secondary btn-sm" data-tour-id="session-btn" id="launchSessionBtn">Launch Capture Session</button>
+								<button class="btn btn-ghost btn-sm" data-tour-id="pick-btn" id="pickBtn">Pick</button>
+								<button class="btn btn-ghost btn-sm" data-tour-id="autorecord-btn" id="autoRecordBtn">
+									<span style="width:7px;height:7px;border-radius:999px;background:var(--danger);display:inline-block;"></span>
+									Auto-Record
+								</button>
+								<button class="btn btn-primary btn-sm" data-tour-id="run-btn" id="runDemoBtn">Run Demo (Record)</button>
+								<button class="btn btn-secondary btn-sm hidden" data-tour-id="open-editor-btn" id="openEditorBtn">Open in Editor</button>
+							</div>
+						</header>
+
+						<!-- Settings Popover -->
+						<div class="settings-popover hidden" id="settingsPopover">
+							<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+								<strong style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);">Browser / App Target</strong>
+								<button class="btn btn-ghost btn-xs" id="closeSettingsBtn">Close</button>
+							</div>
+							<div class="field-grid" style="margin-bottom:8px;">
+								<div>
+									<label class="field-label">Runtime</label>
+									<select class="select" id="cfgRuntime" style="width:100%;">
+										<option value="chromium">Chromium</option>
+										<option value="firefox">Firefox</option>
+										<option value="webkit">WebKit</option>
+										<option value="electron">Electron App</option>
+									</select>
+								</div>
+								<div class="field-grid">
+									<div>
+										<label class="field-label">Width</label>
+										<input class="input" id="cfgWidth" value="1920" style="width:100%;" />
+									</div>
+									<div>
+										<label class="field-label">Height</label>
+										<input class="input" id="cfgHeight" value="1080" style="width:100%;" />
+									</div>
+								</div>
+							</div>
+							<div id="cfgUrlWrap" style="margin-bottom:10px;">
+								<label class="field-label">Start URL</label>
+								<input class="input mono" id="cfgUrl" value="https://app.recordly.dev" style="width:100%;" />
+							</div>
+							<div id="cfgElectronWrap" class="hidden" style="margin-bottom:10px;">
+								<label class="field-label">Electron .app or Executable</label>
+								<div style="display:flex;gap:6px;">
+									<input class="input mono" id="cfgElectronPath" value="/Applications/MyApp.app" style="flex:1;" />
+									<button class="btn btn-outline btn-sm" onclick="showToast('Selected /Applications/MyApp.app')">Browse…</button>
+								</div>
+							</div>
+							<div style="border-top:1px solid var(--border);padding-top:10px;">
+								<strong style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);margin-bottom:8px;">Terminal Renderer</strong>
+								<div class="field-grid">
+									<div>
+										<label class="field-label">Columns</label>
+										<input class="input" value="100" style="width:100%;" />
+									</div>
+									<div>
+										<label class="field-label">Rows</label>
+										<input class="input" value="30" style="width:100%;" />
+									</div>
+									<div>
+										<label class="field-label">Background</label>
+										<input class="input mono" value="#0f172a" style="width:100%;" />
+									</div>
+									<div>
+										<label class="field-label">Foreground</label>
+										<input class="input mono" value="#e2e8f0" style="width:100%;" />
+									</div>
+								</div>
+							</div>
+						</div>
+
+						<!-- On-Demand Playwright Banner -->
+						<div class="banner-amber" data-tour-id="playwright-banner" id="playwrightBanner">
+							<div style="flex:1;">
+								<div style="font-weight:600;">Playwright Chromium is downloaded on demand into app data</div>
+								<div style="color:var(--muted);font-size:11px;margin-top:2px;">
+									Directory: <span class="mono">~/Library/Application Support/Recordly/playwright-browsers</span> · Keeps the macOS .dmg lightweight.
+								</div>
+								<div class="progress-track hidden" id="pwProgressTrack">
+									<div class="progress-fill" id="pwProgressFill" style="width:0%"></div>
+								</div>
+							</div>
+							<button class="btn btn-primary btn-sm" id="downloadChromiumBtn">Download Chromium</button>
+						</div>
+
+						<!-- Interactive Capture Session Sandbox (appears when Session Launched) -->
+						<div class="capture-sim-box hidden" id="captureSimBox">
+							<div class="capture-sim-bar">
+								<div style="display:flex;align-items:center;gap:8px;flex:1;">
+									<span class="badge badge-ok">LIVE CAPTURE SESSION</span>
+									<input class="input mono" id="sessionUrlInput" value="https://app.recordly.dev/projects" style="height:24px;flex:1;max-width:340px;" />
+									<button class="btn btn-secondary btn-xs" id="sessionGoBtn">Go</button>
+								</div>
+								<span style="color:var(--muted);" id="sessionModeHint">Click elements below while Pick or Auto-Record is active!</span>
+							</div>
+							<div class="capture-sim-page" id="captureSimPage">
+								<div>
+									<div style="font-weight:600;font-size:13px;">Interactive Target App Preview</div>
+									<div style="color:var(--muted);font-size:11px;">Test Auto-Record or Pick Element directly on these live simulated controls:</div>
+								</div>
+								<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+									<input class="input sim-target" id="simSearchInput" placeholder="Search demos…" style="width:150px;height:28px;" data-testid="search-input" />
+									<button class="btn btn-secondary btn-sm sim-target" id="simFilterBtn" data-testid="filter-btn">Filter</button>
+									<button class="btn btn-primary btn-sm sim-target" id="simCreateBtn" data-testid="new-project-btn">Create Project</button>
+								</div>
+							</div>
+						</div>
+
+						<!-- 3-Pane Studio Workspace (StageTree | StepInspector | NarrationPanel) -->
+						<div class="studio-grid">
+							<!-- Pane 1: StageTree -->
+							<section class="pane" data-tour-id="stage-tree">
+								<div class="pane-header">
+									<h2 class="pane-title">Stages &amp; Steps</h2>
+									<div style="display:flex;gap:4px;">
+										<button class="btn btn-outline btn-xs" id="addAuthStageBtn">+ _auth</button>
+										<button class="btn btn-secondary btn-xs" id="addStageBtn">+ Stage</button>
+									</div>
+								</div>
+								<div class="pane-body" id="stageTreeBody"></div>
+							</section>
+
+							<!-- Pane 2: StepInspector -->
+							<section class="pane" data-tour-id="step-inspector">
+								<div class="pane-header">
+									<div style="display:flex;align-items:center;gap:8px;">
+										<h2 class="pane-title">Step Inspector</h2>
+										<span class="badge" id="inspectorStepBadge">UI</span>
+									</div>
+									<div class="tabs">
+										<button class="tab-btn active" id="tabFormBtn">Form</button>
+										<button class="tab-btn" id="tabYamlBtn">YAML Mirror</button>
+									</div>
+								</div>
+								<div class="pane-body" id="inspectorBody"></div>
+							</section>
+
+							<!-- Pane 3: NarrationPanel -->
+							<section class="pane" data-tour-id="narration-panel">
+								<div class="pane-header">
+									<h2 class="pane-title">Narration &amp; Voice</h2>
+									<span style="font-size:11px;color:var(--muted);" id="narrationStageLabel"></span>
+								</div>
+								<div class="pane-body" id="narrationBody"></div>
+							</section>
+						</div>
+
+						<!-- RunProgressAndLogs Drawer -->
+						<div class="run-drawer" data-tour-id="run-drawer" id="runDrawer">
+							<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">
+								<div style="display:flex;align-items:center;gap:8px;min-width:0;">
+									<span class="badge badge-ok" id="runStatusBadge">READY</span>
+									<span id="runStatusText" style="color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+										Click "Run Demo (Record)" to execute Playwright + Terminal PTY + Kokoro TTS into a .recordly project.
+									</span>
+								</div>
+								<button class="btn btn-ghost btn-xs" id="toggleLogsBtn">Logs (<span id="logCount">2</span>)</button>
+							</div>
+							<div class="log-box" id="logBox"></div>
+						</div>
+					</div>
+
+					<!-- RECORDLY VIDEO EDITOR PREVIEW (Step 9 Result) -->
+					<div class="editor-view hidden" id="editorPreviewView">
+						<div style="display:flex;justify-content:space-between;align-items:center;">
+							<div style="display:flex;align-items:center;gap:8px;">
+								<button class="btn btn-secondary btn-sm" id="backToStudioBtn">Back to Scripted Demos</button>
+								<strong style="font-size:13px;">Product Launch Demo.recordly</strong>
+								<span class="badge badge-ok">Stitched · Browser + Terminal + TTS + Auto-Zoom</span>
+							</div>
+							<div style="display:flex;align-items:center;gap:6px;">
+								<button class="btn btn-secondary btn-sm" id="toggleZoomPreviewBtn">Toggle Auto-Zoom Frame</button>
+								<button class="btn btn-primary btn-sm" onclick="showToast('Exporting 1080p MP4 via PixiJS 8 + WebCodecs / FFmpeg!')">Export MP4 / GIF</button>
+							</div>
+						</div>
+
+						<div class="editor-stage">
+							<div class="canvas-preview">
+								<div class="preview-frame" id="editorPreviewFrame">
+									<div style="padding:8px 12px;background:#1e293b;font-size:11px;display:flex;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.08);">
+										<span id="previewClipLabel">Clip 1: Playwright Browser Recording (.cursor.json v2)</span>
+										<span class="badge badge-ui">PixiJS Spring Cursor + Ripple</span>
+									</div>
+									<div style="flex:1;display:flex;align-items:center;justify-content:center;padding:18px;text-align:center;" id="previewClipCanvas">
+										<div>
+											<div style="font-size:15px;font-weight:700;margin-bottom:6px;">Automated Clicks → Auto-Zoom &amp; Pan</div>
+											<div style="font-size:12px;color:var(--muted);">Playwright telemetry drives smooth cursor spring physics, click ripples, and connected zooms.</div>
+										</div>
+									</div>
+									<div class="caption-pill" id="previewCaptionText">Click "Create Project" to launch your workspace.</div>
+								</div>
+							</div>
+
+							<div class="pane">
+								<div class="pane-header"><h3 class="pane-title">Generated Project Data</h3></div>
+								<div class="pane-body" style="font-size:11.5px;display:flex;flex-direction:column;gap:8px;">
+									<div class="section-box" style="margin:0;">
+										<div class="section-box-title">Sources &amp; Telemetry</div>
+										<div style="color:var(--muted);">• <span class="mono">.recordly-media/seq.mp4</span> (browser + terminal.mp4)</div>
+										<div style="color:var(--muted);">• <span class="mono">.cursor.json</span> v2 (cursor hidden during CLI)</div>
+									</div>
+									<div class="section-box" style="margin:0;">
+										<div class="section-box-title">Motion &amp; Polish</div>
+										<div style="color:var(--muted);">• <span class="mono">connectZooms: true</span>, <span class="mono">zoomMotionBlur: 0.35</span></div>
+										<div style="color:var(--muted);">• <span class="mono">cursorClickEffect: "ripple"</span>, <span class="mono">padding: 25</span></div>
+									</div>
+									<div class="section-box" style="margin:0;">
+										<div class="section-box-title">Audio &amp; Captions</div>
+										<div style="color:var(--muted);">• Kokoro WAVs placed as draggable <span class="mono">audioRegions</span></div>
+										<div style="color:var(--muted);">• Spoken segments pre-fill <span class="mono">autoCaptions</span></div>
+									</div>
+								</div>
+							</div>
+						</div>
+
+						<!-- Multi-track Timeline -->
+						<div class="timeline-dock">
+							<div class="track-row">
+								<span style="color:var(--muted);font-weight:600;">Video Clips</span>
+								<div class="track-lane">
+									<div class="clip-block" style="width:48%;background:rgba(59,130,246,0.35);border:1px solid rgba(59,130,246,0.6);cursor:pointer;" onclick="selectPreviewClip('browser')">Clip 1: Browser (UI)</div>
+									<div class="clip-block" style="width:32%;background:rgba(245,158,11,0.3);border:1px solid rgba(245,158,11,0.6);cursor:pointer;" onclick="selectPreviewClip('terminal')">Clip 2: terminal.mp4 (CLI)</div>
+									<div class="clip-block" style="width:20%;background:rgba(59,130,246,0.35);border:1px solid rgba(59,130,246,0.6);cursor:pointer;" onclick="selectPreviewClip('browser')">Clip 3: Verify</div>
+								</div>
+							</div>
+							<div class="track-row">
+								<span style="color:var(--muted);font-weight:600;">Zoom &amp; Pan</span>
+								<div class="track-lane">
+									<div class="clip-block" style="margin-left:8%;width:16%;background:rgba(167,139,250,0.32);border:1px solid rgba(167,139,250,0.6);">Zoom 2x (Search)</div>
+									<div class="clip-block" style="margin-left:5%;width:15%;background:rgba(167,139,250,0.32);border:1px solid rgba(167,139,250,0.6);">Pan → Create</div>
+									<div class="clip-block" style="margin-left:38%;width:14%;background:rgba(167,139,250,0.32);border:1px solid rgba(167,139,250,0.6);">Zoom (Verify)</div>
+								</div>
+							</div>
+							<div class="track-row">
+								<span style="color:var(--muted);font-weight:600;">Kokoro Audio</span>
+								<div class="track-lane">
+									<div class="clip-block" style="width:45%;background:rgba(16,185,129,0.28);border:1px solid rgba(16,185,129,0.55);">01-intro.wav (Heart)</div>
+									<div class="clip-block" style="margin-left:4%;width:30%;background:rgba(16,185,129,0.28);border:1px solid rgba(16,185,129,0.55);">02-cli.wav (Adam)</div>
+								</div>
+							</div>
+							<div class="track-row">
+								<span style="color:var(--muted);font-weight:600;">Auto Captions</span>
+								<div class="track-lane">
+									<div class="clip-block" style="width:22%;background:rgba(56,189,248,0.25);border:1px solid rgba(56,189,248,0.5);">"Search demos..."</div>
+									<div class="clip-block" style="margin-left:2%;width:21%;background:rgba(56,189,248,0.25);border:1px solid rgba(56,189,248,0.5);">"Click Create Project"</div>
+									<div class="clip-block" style="margin-left:4%;width:28%;background:rgba(56,189,248,0.25);border:1px solid rgba(56,189,248,0.5);">"Run npm run build"</div>
+								</div>
+							</div>
+						</div>
+					</div>
+				</main>
+			</div>
+		</div>
+	</div>
+
+	<!-- YAML & E2E Reference Modal -->
+	<div class="modal-backdrop hidden" id="cheatSheetModal">
+		<div class="modal-card">
+			<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+				<h3 style="margin:0;font-size:15px;">Scripted Demos — Complete E2E Reference</h3>
+				<button class="btn btn-secondary btn-sm" id="closeCheatSheetBtn">Close</button>
+			</div>
+			<div class="field-grid" style="margin-bottom:12px;">
+				<div class="section-box" style="margin:0;">
+					<div class="section-box-title">13 UI Actions &amp; Locator Priority</div>
+					<div style="font-size:11.5px;color:var(--muted);">
+						Actions: <span class="mono">goto, click, doubleClick, hover, scroll, type, fill, select, press, spaNavigate, evaluate, pause, wait</span>.<br /><br />
+						Locator resolution priority:<br />
+						<span class="mono">testId → css → label → placeholder → role+name → role → text → name</span> (supports <span class="mono">nth</span>, <span class="mono">first</span>, <span class="mono">frameSelectors</span>, <span class="mono">fallbacks</span>).
+					</div>
+				</div>
+				<div class="section-box" style="margin:0;">
+					<div class="section-box-title">CLI Terminal Recording Options</div>
+					<div style="font-size:11.5px;color:var(--muted);">
+						• <span class="mono">commandEcho</span>: <span class="mono">type</span> (animated) or <span class="mono">print</span><br />
+						• <span class="mono">inputs</span>: interactive prompts + <span class="mono">secret: true</span> (redacted as <span class="mono">***</span>)<br />
+						• <span class="mono">capture</span>: extract <span class="mono">${VAR}</span> from stdout via regex<br />
+						• <span class="mono">highlights</span>: bold yellow callouts by <span class="mono">text</span>, <span class="mono">line</span>, <span class="mono">occurrence</span>, <span class="mono">pause</span><br />
+						• <span class="mono">background: true</span>: keeps dev servers alive until demo ends
+					</div>
+				</div>
+				<div class="section-box" style="margin:0;">
+					<div class="section-box-title">Kokoro Narration Directives</div>
+					<div style="font-size:11.5px;color:var(--muted);">
+						• <span class="mono">[pause 1s]</span> / <span class="mono">[pause 800ms]</span> / <span class="mono">[pause short|medium|long]</span><br />
+						• <span class="mono">[emphasis]…[/emphasis]</span> (slower + slight pitch boost)<br />
+						• <span class="mono">[slow]</span>, <span class="mono">[fast]</span>, <span class="mono">[rate 0.8]</span>, <span class="mono">[pitch +2]</span><br />
+						• <span class="mono">[voice am_adam]…[/voice]</span> mid-script voice switch
+					</div>
+				</div>
+				<div class="section-box" style="margin:0;">
+					<div class="section-box-title">Workspace Files on Disk (macOS)</div>
+					<div style="font-size:11.5px;color:var(--muted);">
+						Saved under <span class="mono">~/Movies/Recordly/DemoProjects/&lt;slug&gt;/</span>:<br />
+						• <span class="mono">demo.yaml</span> (settings, defaults, includes)<br />
+						• <span class="mono">stages/*.yaml</span> (stages, <span class="mono">_auth.yaml</span>, narration)<br />
+						• <span class="mono">.recordly-demo.json</span> (UI metadata &amp; linked <span class="mono">.recordly</span> project)
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<div class="toast-stack" id="toastStack"></div>
+
+	<script>
+		// --- Interactive State ---
+		const state = {
+			tourIndex: 0,
+			playwrightReady: false,
+			kokoroReady: false,
+			sessionLaunched: false,
+			pickMode: false,
+			recordMode: false,
+			inspectorTab: "form",
+			activeStageId: "stage-browser",
+			activeStepIndex: 1,
+			pickedCandidates: null,
+			ollamaSuggestion: "",
+			dirty: false,
+			recordlyProjectReady: false,
+			logs: [
+				{ level: "info", text: "Demo Studio initialized (macOS · Playwright + node-pty + Kokoro 82M)." },
+				{ level: "info", text: "Loaded project \"Product Launch Demo\" from DemoProjects/product-launch-demo." }
+			],
+			stages: [
+				{
+					id: "stage-auth",
+					name: "_auth",
+					kind: "auth",
+					requiresAuth: false,
+					collapsed: true,
+					narration: { text: "", voice: "af_heart", speed: 1 },
+					steps: [
+						{ type: "ui", action: "goto", url: "https://app.recordly.dev/login", pause: 0.5 },
+						{ type: "ui", action: "type", target: { label: "API Token" }, text: "${DEMO_TOKEN}", secret: true, pause: 0.5 }
+					]
+				},
+				{
+					id: "stage-browser",
+					name: "01-browser-tour",
+					kind: "stage",
+					requiresAuth: true,
+					collapsed: false,
+					narration: {
+						text: "Welcome to Recordly. [pause 800ms] Search your workspace and [emphasis]create a new project[/emphasis] in one click.",
+						voice: "af_heart",
+						speed: 1
+					},
+					steps: [
+						{ type: "ui", action: "goto", url: "https://app.recordly.dev/projects", pause: 1 },
+						{
+							type: "ui",
+							action: "click",
+							target: { testId: "new-project-btn", role: "button", name: "Create Project" },
+							pause: 1,
+							narration: { text: "Click Create Project to open the workspace.", timing: "before_action" }
+						},
+						{ type: "ui", action: "type", target: { placeholder: "Search demos…" }, text: "launch-v2", clear: true, pause: 0.8 }
+					]
+				},
+				{
+					id: "stage-cli",
+					name: "02-cli-deploy",
+					kind: "stage",
+					requiresAuth: false,
+					collapsed: false,
+					narration: {
+						text: "[voice am_adam]Now run the CLI build and watch Recordly highlight the deploy URL.[/voice]",
+						voice: "am_adam",
+						speed: 1
+					},
+					steps: [
+						{
+							type: "cli",
+							command: "npm run build && ./deploy.sh",
+							cwd: ".",
+							commandEcho: "type",
+							typeDelay: 35,
+							colors: true,
+							pause: 1,
+							waitFor: { text: "Deployed", timeout: 30 },
+							capture: { DEPLOY_URL: { regex: "Live at (https://\\S+)", secret: false } },
+							highlights: [{ text: "Live at https://demo.recordly.dev", pause: 0.8 }]
+						}
+					]
+				}
+			]
+		};
+
+		const TOUR_STEPS = [
+			{
+				title: "1. Open Scripted Demos from Recordly's Sidebar",
+				desc: "Click Scripted Demos in the left sidebar to author repeatable Playwright + Terminal demos. Use New Demo or Import demo.yaml to start a workspace under ~/Movies/Recordly/DemoProjects/.",
+				target: "nav-scripted",
+				tryLabel: "Highlight Top Project Bar",
+				onEnter() { showStudioView(); },
+				tryAction() {
+					state.logs.push({ level: "info", text: "Projects are saved as demo.yaml + stages/*.yaml + .recordly-demo.json." });
+					renderLogs();
+					showToast("Project toolbar highlighted — create, import, or export ZIP.");
+				}
+			},
+			{
+				title: "2. Download Playwright Chromium & Kokoro On Demand",
+				desc: "Recordly keeps the macOS installer slim by downloading Playwright Chromium (~USER_DATA_PATH/playwright-browsers) and Kokoro 82M ONNX voices only when you click Download.",
+				target: "playwright-banner",
+				tryLabel: "Simulate Chromium Download",
+				onEnter() { showStudioView(); },
+				tryAction() { simulatePlaywrightDownload(); }
+			},
+			{
+				title: "3. Configure Browser / Electron .app & Terminal Settings",
+				desc: "Open Settings to pick Chromium/Firefox/WebKit or a macOS Electron .app bundle, set 1920x1080 viewport, and customize terminal columns, rows, colors, and word wrap.",
+				target: "settings-btn",
+				tryLabel: "Open Settings Popover",
+				onEnter() { showStudioView(); },
+				tryAction() { toggleSettings(true); }
+			},
+			{
+				title: "4. Structure Stages & the _auth Preamble",
+				desc: "Organize demos into stages. A reserved _auth stage is automatically prepended to any stage with requiresAuth enabled, so credentials stay isolated and reusable.",
+				target: "stage-tree",
+				tryLabel: "Select 01-browser-tour",
+				onEnter() {
+					showStudioView();
+					toggleSettings(false);
+					state.activeStageId = "stage-browser";
+					state.activeStepIndex = 1;
+					renderAll();
+				},
+				tryAction() {
+					const auth = state.stages.find((s) => s.id === "stage-auth");
+					auth.collapsed = false;
+					renderStageTree();
+					showToast("Expanded _auth preamble stage (auto-prepended when requiresAuth is on).");
+				}
+			},
+			{
+				title: "5. Record Steps Live (Auto-Record) & Pick Elements",
+				desc: "Click Launch Capture Session, then toggle Auto-Record to record clicks/typing/navigation directly into steps, or use Pick to inspect DOM locators ranked by uniqueness (1 match vs ambiguous).",
+				target: "autorecord-btn",
+				tryLabel: "Launch & Test Pick / Auto-Record",
+				onEnter() { showStudioView(); },
+				tryAction() {
+					state.sessionLaunched = true;
+					state.pickMode = true;
+					state.recordMode = false;
+					renderSessionBox();
+					showToast("Pick Mode active! Click 'Create Project' or 'Filter' in the live preview box.");
+				}
+			},
+			{
+				title: "6. Add Terminal Recording Steps (node-pty → terminal.mp4)",
+				desc: "CLI steps run in a real macOS PTY shell, animate typed commands, mask secrets (***), capture regex variables (${DEPLOY_URL}), and render ANSI colors + yellow output highlights into terminal.mp4.",
+				target: "step-inspector",
+				tryLabel: "Inspect CLI Step & Preview",
+				onEnter() {
+					showStudioView();
+					state.activeStageId = "stage-cli";
+					state.activeStepIndex = 0;
+					state.inspectorTab = "form";
+					renderAll();
+				},
+				tryAction() {
+					showToast("CLI output previewed with animated commandEcho & yellow highlight!");
+				}
+			},
+			{
+				title: "7. Edit Details & Two-Way YAML Mirror",
+				desc: "Switch to YAML Mirror inside Step Inspector to inspect or hand-edit the stage YAML directly, then click Apply YAML to sync back to the visual step tree.",
+				target: "step-inspector",
+				tryLabel: "Switch to YAML Mirror",
+				onEnter() {
+					showStudioView();
+					state.activeStageId = "stage-browser";
+					state.activeStepIndex = 1;
+					renderAll();
+				},
+				tryAction() {
+					state.inspectorTab = state.inspectorTab === "yaml" ? "form" : "yaml";
+					renderInspector();
+				}
+			},
+			{
+				title: "8. Write Stage Narration with Kokoro TTS & Ollama",
+				desc: "Insert inline directives like [pause 800ms], [emphasis], [pitch +2], or [voice am_adam], generate scripts with local Ollama, and preview 28 offline Kokoro voices.",
+				target: "narration-panel",
+				tryLabel: "Simulate Ollama + Preview",
+				onEnter() {
+					showStudioView();
+					state.activeStageId = "stage-browser";
+					renderAll();
+				},
+				tryAction() {
+					state.kokoroReady = true;
+					state.ollamaSuggestion = "Open your projects dashboard. [pause 600ms] Click [emphasis]Create Project[/emphasis] to spin up a new demo workspace.";
+					renderNarration();
+					playWebAudioChime();
+					showToast("Kokoro ready & Ollama suggested narration!");
+				}
+			},
+			{
+				title: "9. Run Demo & Polish in Recordly VideoEditor",
+				desc: "Run Demo executes Playwright + node-pty + Kokoro, stitches browser & terminal.mp4 clips, emits .cursor.json v2 + auto-zooms/pan + AudioRegions + Auto Captions, and opens in Recordly Editor!",
+				target: "run-btn",
+				tryLabel: "Run Full E2E Demo Now",
+				onEnter() { showStudioView(); },
+				tryAction() { runSimulatedPipeline(); }
+			}
+		];
+
+		// --- Toast & Audio ---
+		function showToast(msg) {
+			const stack = document.getElementById("toastStack");
+			const el = document.createElement("div");
+			el.className = "toast";
+			el.textContent = msg;
+			stack.appendChild(el);
+			setTimeout(() => el.remove(), 3200);
+		}
+
+		function playWebAudioChime() {
+			try {
+				const ctx = new (window.AudioContext || window.webkitAudioContext)();
+				const now = ctx.currentTime;
+				[523.25, 659.25, 783.99].forEach((freq, idx) => {
+					const osc = ctx.createOscillator();
+					const gain = ctx.createGain();
+					osc.type = "sine";
+					osc.frequency.value = freq;
+					gain.gain.setValueAtTime(0.06, now + idx * 0.09);
+					gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.28);
+					osc.connect(gain);
+					gain.connect(ctx.destination);
+					osc.start(now + idx * 0.09);
+					osc.stop(now + idx * 0.09 + 0.3);
+				});
+			} catch {
+				// Ignore audio block in headless browsers
+			}
+		}
+
+		// --- Tour Controls ---
+		function renderTour() {
+			const strip = document.getElementById("tourStepsStrip");
+			strip.innerHTML = "";
+			TOUR_STEPS.forEach((step, idx) => {
+				const btn = document.createElement("button");
+				btn.className = "tour-step-dot" + (idx === state.tourIndex ? " active" : idx < state.tourIndex ? " done" : "");
+				btn.textContent = String(idx + 1);
+				btn.title = step.title;
+				btn.onclick = () => goToTourStep(idx);
+				strip.appendChild(btn);
+			});
+
+			const cur = TOUR_STEPS[state.tourIndex];
+			document.getElementById("tourStepNum").textContent = String(state.tourIndex + 1);
+			document.getElementById("tourStepTitle").textContent = cur.title;
+			document.getElementById("tourStepDesc").textContent = cur.desc;
+			document.getElementById("tourTryActionBtn").textContent = cur.tryLabel;
+			document.getElementById("tourPrevBtn").disabled = state.tourIndex === 0;
+			document.getElementById("tourNextBtn").textContent =
+				state.tourIndex === TOUR_STEPS.length - 1 ? "Restart Tour" : "Next Step";
+
+			document.querySelectorAll("[data-tour-id]").forEach((el) => {
+				el.classList.toggle("tour-highlight", el.getAttribute("data-tour-id") === cur.target);
+			});
+		}
+
+		function goToTourStep(idx) {
+			state.tourIndex = Math.max(0, Math.min(TOUR_STEPS.length - 1, idx));
+			TOUR_STEPS[state.tourIndex].onEnter?.();
+			renderTour();
+		}
+
+		document.getElementById("tourPrevBtn").onclick = () => goToTourStep(state.tourIndex - 1);
+		document.getElementById("tourNextBtn").onclick = () => {
+			if (state.tourIndex >= TOUR_STEPS.length - 1) goToTourStep(0);
+			else goToTourStep(state.tourIndex + 1);
+		};
+		document.getElementById("tourTryActionBtn").onclick = () => TOUR_STEPS[state.tourIndex].tryAction?.();
+
+		// --- Studio View Helpers ---
+		function getActiveStage() {
+			return state.stages.find((s) => s.id === state.activeStageId) || state.stages[0] || null;
+		}
+
+		function getActiveStep() {
+			const st = getActiveStage();
+			if (!st || state.activeStepIndex === null) return null;
+			return st.steps[state.activeStepIndex] || null;
+		}
+
+		function markDirty() {
+			state.dirty = true;
+			document.getElementById("saveBtn").textContent = "Save*";
+		}
+
+		function showStudioView() {
+			document.getElementById("studioView").classList.remove("hidden");
+			document.getElementById("editorPreviewView").classList.add("hidden");
+			document.getElementById("headerSectionLabel").textContent = "Scripted Demos";
+			document.getElementById("toggleModeViewBtn").textContent = "Switch to Editor Preview";
+		}
+
+		function showEditorView() {
+			document.getElementById("studioView").classList.add("hidden");
+			document.getElementById("editorPreviewView").classList.remove("hidden");
+			document.getElementById("headerSectionLabel").textContent = "Recordly VideoEditor";
+			document.getElementById("toggleModeViewBtn").textContent = "Back to Scripted Demos";
+		}
+
+		document.getElementById("toggleModeViewBtn").onclick = () => {
+			if (document.getElementById("editorPreviewView").classList.contains("hidden")) showEditorView();
+			else showStudioView();
+		};
+		document.getElementById("backToStudioBtn").onclick = showStudioView;
+
+		function toggleSettings(force) {
+			const pop = document.getElementById("settingsPopover");
+			const show = typeof force === "boolean" ? force : pop.classList.contains("hidden");
+			pop.classList.toggle("hidden", !show);
+		}
+
+		document.getElementById("settingsBtn").onclick = () => toggleSettings();
+		document.getElementById("closeSettingsBtn").onclick = () => toggleSettings(false);
+		document.getElementById("cfgRuntime").onchange = (e) => {
+			const isElectron = e.target.value === "electron";
+			document.getElementById("cfgUrlWrap").classList.toggle("hidden", isElectron);
+			document.getElementById("cfgElectronWrap").classList.toggle("hidden", !isElectron);
+			markDirty();
+		};
+
+		// Playwright on-demand download simulation
+		function simulatePlaywrightDownload() {
+			if (state.playwrightReady) {
+				showToast("Playwright Chromium is already installed.");
+				return;
+			}
+			const track = document.getElementById("pwProgressTrack");
+			const fill = document.getElementById("pwProgressFill");
+			const btn = document.getElementById("downloadChromiumBtn");
+			track.classList.remove("hidden");
+			btn.disabled = true;
+			btn.textContent = "Downloading…";
+			let pct = 15;
+			const timer = setInterval(() => {
+				pct += 25;
+				fill.style.width = `${Math.min(100, pct)}%`;
+				if (pct >= 100) {
+					clearInterval(timer);
+					state.playwrightReady = true;
+					document.getElementById("playwrightBanner").classList.add("hidden");
+					state.logs.push({ level: "success", text: "Playwright Chromium installed under USER_DATA_PATH/playwright-browsers." });
+					renderLogs();
+					showToast("Playwright Chromium ready!");
+				}
+			}, 220);
+		}
+		document.getElementById("downloadChromiumBtn").onclick = simulatePlaywrightDownload;
+
+		// Capture session controls
+		function renderSessionBox() {
+			const box = document.getElementById("captureSimBox");
+			box.classList.toggle("hidden", !state.sessionLaunched);
+			const page = document.getElementById("captureSimPage");
+			page.classList.toggle("picking", state.pickMode);
+
+			const launchBtn = document.getElementById("launchSessionBtn");
+			launchBtn.textContent = state.sessionLaunched ? "Close Session" : "Launch Capture Session";
+			const pickBtn = document.getElementById("pickBtn");
+			pickBtn.className = `btn btn-sm ${state.pickMode ? "btn-primary" : "btn-ghost"}`;
+			const autoBtn = document.getElementById("autoRecordBtn");
+			autoBtn.className = `btn btn-sm ${state.recordMode ? "btn-danger" : "btn-ghost"}`;
+
+			document.getElementById("sessionModeHint").textContent = state.pickMode
+				? "PICK MODE: Click an element to inspect ranked locators (1 match vs ambiguous)"
+				: state.recordMode
+					? "AUTO-RECORD: Clicks and typing append steps automatically to active stage"
+					: "Session idle — toggle Pick or Auto-Record";
+		}
+
+		document.getElementById("launchSessionBtn").onclick = () => {
+			state.sessionLaunched = !state.sessionLaunched;
+			if (!state.sessionLaunched) {
+				state.pickMode = false;
+				state.recordMode = false;
+			}
+			renderSessionBox();
+			renderInspector();
+		};
+		document.getElementById("pickBtn").onclick = () => {
+			state.sessionLaunched = true;
+			state.pickMode = !state.pickMode;
+			state.recordMode = false;
+			renderSessionBox();
+			renderInspector();
+		};
+		document.getElementById("autoRecordBtn").onclick = () => {
+			state.sessionLaunched = true;
+			state.recordMode = !state.recordMode;
+			state.pickMode = false;
+			renderSessionBox();
+			renderInspector();
+		};
+
+		// Interactive targets inside simulated browser
+		function handleSimElementClick(label, testId, role, name, action = "click", textVal) {
+			if (state.pickMode) {
+				state.pickedCandidates = [
+					{ label: `testId="${testId}"`, target: { testId }, matches: 1 },
+					{ label: `role=${role}[name="${name}"]`, target: { role, name }, matches: 1 },
+					{ label: `css="button.sim-target"`, target: { css: "button.sim-target" }, matches: 2 }
+				];
+				state.pickMode = false;
+				renderSessionBox();
+				renderInspector();
+				showToast(`Picked <${label}> — click a 1-match candidate in Step Inspector to apply.`);
+				return;
+			}
+			if (state.recordMode) {
+				const st = getActiveStage();
+				if (!st) return;
+				const newStep =
+					action === "type"
+						? { type: "ui", action: "type", target: { testId }, text: textVal || "demo-query", pause: 1 }
+						: { type: "ui", action: "click", target: { testId, role, name }, pause: 1 };
+				st.steps.push(newStep);
+				state.activeStepIndex = st.steps.length - 1;
+				markDirty();
+				renderStageTree();
+				renderInspector();
+				state.logs.push({ level: "info", text: `Auto-Recorded UI ${newStep.action} (${testId}) into ${st.name}.` });
+				renderLogs();
+				showToast(`Auto-Recorded "${newStep.action}" step!`);
+			}
+		}
+
+		document.getElementById("simCreateBtn").onclick = () =>
+			handleSimElementClick("button", "new-project-btn", "button", "Create Project");
+		document.getElementById("simFilterBtn").onclick = () =>
+			handleSimElementClick("button", "filter-btn", "button", "Filter");
+		document.getElementById("simSearchInput").onchange = (e) =>
+			handleSimElementClick("input", "search-input", "textbox", "Search demos", "type", e.target.value);
+
+		// Render StageTree
+		function renderStageTree() {
+			const sel = document.getElementById("projectSelect");
+			sel.innerHTML = `<option>Product Launch Demo (${state.stages.length} stages)</option>`;
+
+			const body = document.getElementById("stageTreeBody");
+			body.innerHTML = "";
+
+			state.stages.forEach((stage) => {
+				const card = document.createElement("div");
+				card.className = "stage-card" + (stage.id === state.activeStageId ? " active" : "");
+
+				const head = document.createElement("div");
+				head.className = "stage-head";
+				head.onclick = () => {
+					state.activeStageId = stage.id;
+					state.activeStepIndex = stage.steps.length ? 0 : null;
+					renderAll();
+				};
+
+				const left = document.createElement("div");
+				left.className = "stage-name";
+				left.innerHTML = `<span>${stage.collapsed ? "▸" : "▾"}</span><span style="overflow:hidden;text-overflow:ellipsis;">${stage.name}</span>`;
+				if (stage.kind === "auth") {
+					left.innerHTML += `<span class="badge badge-auth">AUTH</span>`;
+				} else if (stage.requiresAuth) {
+					left.innerHTML += `<span class="badge badge-ok" title="Prepends _auth">🔒</span>`;
+				}
+
+				const right = document.createElement("span");
+				right.style.cssText = "font-size:10px;color:var(--muted);";
+				right.textContent = `${stage.steps.length}`;
+
+				head.appendChild(left);
+				head.appendChild(right);
+				card.appendChild(head);
+
+				if (!stage.collapsed) {
+					const list = document.createElement("div");
+					list.className = "stage-steps";
+
+					stage.steps.forEach((step, idx) => {
+						const row = document.createElement("button");
+						row.type = "button";
+						row.className =
+							"step-row" +
+							(stage.id === state.activeStageId && idx === state.activeStepIndex ? " selected" : "");
+						row.onclick = () => {
+							state.activeStageId = stage.id;
+							state.activeStepIndex = idx;
+							renderAll();
+						};
+
+						const badgeClass = step.type === "cli" ? "badge-cli" : step.action === "pause" || step.action === "wait" ? "badge-wait" : "badge-ui";
+						const badgeText = step.type === "cli" ? "CLI" : step.action === "pause" || step.action === "wait" ? "WAIT" : "UI";
+						const title = step.type === "cli" ? step.command : `${step.action}`;
+						const sub = step.type === "cli" ? (step.highlights?.length ? `highlight: ${step.highlights[0].text}` : step.cwd || ".") : step.url || step.target?.testId || step.target?.name || step.target?.label || step.target?.placeholder || "";
+
+						row.innerHTML = `
+							<span class="step-idx">${idx + 1}</span>
+							<span class="badge ${badgeClass}">${badgeText}</span>
+							<div class="step-text">
+								<div class="step-title">${escapeHtml(title)}</div>
+								${sub ? `<div class="step-sub">${escapeHtml(sub)}</div>` : ""}
+							</div>
+							${step.narration?.text ? `<span title="Step narration" style="font-size:11px;color:#93c5fd;">🎙</span>` : ""}
+						`;
+						list.appendChild(row);
+					});
+
+					const addRow = document.createElement("div");
+					addRow.className = "stage-add-row";
+					addRow.innerHTML = `
+						<button class="btn btn-outline btn-xs" style="flex:1;" onclick="addStep('${stage.id}','ui')">+ UI</button>
+						<button class="btn btn-outline btn-xs" style="flex:1;" onclick="addStep('${stage.id}','cli')">+ CLI</button>
+						<button class="btn btn-outline btn-xs" style="flex:1;" onclick="addStep('${stage.id}','wait')">+ Wait</button>
+					`;
+					card.appendChild(list);
+					card.appendChild(addRow);
+				}
+
+				body.appendChild(card);
+			});
+		}
+
+		window.addStep = (stageId, kind) => {
+			const stage = state.stages.find((s) => s.id === stageId);
+			if (!stage) return;
+			const step =
+				kind === "cli"
+					? { type: "cli", command: "echo 'Hello Recordly'", commandEcho: "type", colors: true, pause: 1 }
+					: kind === "wait"
+						? { type: "ui", action: "pause", pause: 1 }
+						: { type: "ui", action: "click", target: { text: "Continue" }, pause: 1 };
+			stage.steps.push(step);
+			state.activeStageId = stageId;
+			state.activeStepIndex = stage.steps.length - 1;
+			markDirty();
+			renderAll();
+		};
+
+		document.getElementById("addStageBtn").onclick = () => {
+			const id = `stage-${Date.now()}`;
+			state.stages.push({
+				id,
+				name: `0${state.stages.length}-custom`,
+				kind: "stage",
+				requiresAuth: true,
+				collapsed: false,
+				narration: { text: "", voice: "af_heart", speed: 1 },
+				steps: [{ type: "ui", action: "pause", pause: 1 }]
+			});
+			state.activeStageId = id;
+			state.activeStepIndex = 0;
+			markDirty();
+			renderAll();
+		};
+
+		document.getElementById("addAuthStageBtn").onclick = () => {
+			const auth = state.stages.find((s) => s.kind === "auth");
+			auth.collapsed = false;
+			state.activeStageId = auth.id;
+			state.activeStepIndex = 0;
+			renderAll();
+			showToast("Focused _auth preamble stage.");
+		};
+
+		// Render StepInspector
+		function stageToYaml(stage) {
+			const lines = [`name: "${stage.name}"`, `requiresAuth: ${stage.requiresAuth}`];
+			if (stage.narration?.text) {
+				lines.push("narration:");
+				lines.push(`  text: "${stage.narration.text.replace(/"/g, '\\"')}"`);
+				lines.push(`  voice: "${stage.narration.voice || "af_heart"}"`);
+			}
+			lines.push("steps:");
+			stage.steps.forEach((step) => {
+				if (step.type === "cli") {
+					lines.push(`  - type: cli`);
+					lines.push(`    command: "${step.command}"`);
+					if (step.commandEcho) lines.push(`    commandEcho: ${step.commandEcho}`);
+					if (step.highlights?.length) {
+						lines.push(`    highlights:`);
+						lines.push(`      - text: "${step.highlights[0].text}"`);
+					}
+				} else {
+					lines.push(`  - type: ui`);
+					lines.push(`    action: ${step.action}`);
+					if (step.url) lines.push(`    url: "${step.url}"`);
+					if (step.target) {
+						lines.push(`    target:`);
+						Object.entries(step.target).forEach(([k, v]) => lines.push(`      ${k}: "${v}"`));
+					}
+					if (step.text) lines.push(`    text: "${step.text}"`);
+					if (step.secret) lines.push(`    secret: true`);
+				}
+				if (step.pause !== undefined) lines.push(`    pause: ${step.pause}`);
+			});
+			return lines.join("\n");
+		}
+
+		function renderInspector() {
+			const stage = getActiveStage();
+			const step = getActiveStep();
+			const badge = document.getElementById("inspectorStepBadge");
+			const body = document.getElementById("inspectorBody");
+
+			document.getElementById("tabFormBtn").classList.toggle("active", state.inspectorTab === "form");
+			document.getElementById("tabYamlBtn").classList.toggle("active", state.inspectorTab === "yaml");
+
+			if (!stage || !step) {
+				badge.textContent = "NONE";
+				body.innerHTML = `<div style="color:var(--muted);padding:18px;text-align:center;">Select a step from Stages &amp; Steps.</div>`;
+				return;
+			}
+
+			if (state.inspectorTab === "yaml") {
+				badge.className = "badge badge-ui";
+				badge.textContent = "YAML";
+				body.innerHTML = `
+					<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+						<span style="font-size:11px;color:var(--muted);">Editing <span class="mono">stages/${escapeHtml(stage.name)}.yaml</span></span>
+						<div style="display:flex;gap:6px;">
+							<button class="btn btn-secondary btn-xs" onclick="renderInspector()">Revert</button>
+							<button class="btn btn-primary btn-xs" onclick="showToast('YAML validated with Zod & applied to stage!');state.inspectorTab='form';renderInspector();">Apply YAML</button>
+						</div>
+					</div>
+					<textarea class="textarea mono" rows="16">${escapeHtml(stageToYaml(stage))}</textarea>
+				`;
+				return;
+			}
+
+			if (step.type === "cli") {
+				badge.className = "badge badge-cli";
+				badge.textContent = "CLI";
+				body.innerHTML = `
+					<div class="section-box">
+						<div class="section-box-title">Terminal Command (node-pty → .cast → terminal.mp4)</div>
+						<div style="margin-bottom:8px;">
+							<label class="field-label">Command</label>
+							<input class="input mono" id="cliCmdInput" value="${escapeHtml(step.command)}" style="width:100%;" />
+						</div>
+						<div class="field-grid">
+							<div>
+								<label class="field-label">commandEcho</label>
+								<select class="select" style="width:100%;">
+									<option ${step.commandEcho === "type" ? "selected" : ""}>type</option>
+									<option ${step.commandEcho === "print" ? "selected" : ""}>print</option>
+								</select>
+							</div>
+							<div>
+								<label class="field-label">typeDelay (ms)</label>
+								<input class="input" type="number" value="${step.typeDelay ?? 35}" style="width:100%;" />
+							</div>
+						</div>
+					</div>
+
+					<div class="section-box">
+						<div class="section-box-title">
+							<span>Output Highlights &amp; Regex Variable Capture</span>
+							<span class="badge badge-cli">ANSI Bold + Yellow</span>
+						</div>
+						<div class="terminal-preview">
+							<div><span style="color:#38bdf8;">$</span> ${escapeHtml(step.command)}</div>
+							<div style="color:#94a3b8;">Building production bundle (Vite + PixiJS 8)…</div>
+							<div>✓ Deployed! <span class="term-hl">${escapeHtml(step.highlights?.[0]?.text || "Live at https://demo.recordly.dev")}</span></div>
+						</div>
+						<div style="margin-top:8px;font-size:11px;color:var(--muted);">
+							Capture: <span class="mono">\${DEPLOY_URL}</span> ← <span class="mono">Live at (https://\\S+)</span>
+						</div>
+					</div>
+				`;
+				document.getElementById("cliCmdInput").oninput = (e) => {
+					step.command = e.target.value;
+					markDirty();
+					renderStageTree();
+				};
+				return;
+			}
+
+			badge.className = "badge badge-ui";
+			badge.textContent = "UI";
+			const candidatesHtml = state.pickedCandidates
+				? `<div class="section-box" style="border-color:var(--accent-border);background:var(--accent-soft);">
+						<div class="section-box-title"><span>Picked Element Candidates</span><span style="font-size:10px;color:var(--muted);">Click to apply</span></div>
+						<div>${state.pickedCandidates
+							.map(
+								(c, i) => `
+							<button type="button" class="candidate-chip" onclick="applyPickedCandidate(${i})">
+								<span class="mono">${escapeHtml(c.label)}</span>
+								<span class="badge ${c.matches === 1 ? "badge-ok" : "badge-warn"}">${c.matches === 1 ? "1 match" : `${c.matches} matches (ambiguous)`}</span>
+							</button>`
+							)
+							.join("")}
+						</div>
+				   </div>`
+				: "";
+
+			body.innerHTML = `
+				<div style="display:flex;gap:8px;align-items:flex-end;margin-bottom:10px;">
+					<div style="flex:1;">
+						<label class="field-label">UI Action</label>
+						<select class="select" id="uiActionSelect" style="width:100%;">
+							${["goto","click","doubleClick","hover","scroll","type","fill","select","press","spaNavigate","evaluate","pause","wait"]
+								.map((a) => `<option value="${a}" ${step.action === a ? "selected" : ""}>${a}</option>`)
+								.join("")}
+						</select>
+					</div>
+					<button class="btn btn-secondary btn-sm" onclick="document.getElementById('pickBtn').click()">Pick Element</button>
+					<button class="btn btn-outline btn-sm" ${state.sessionLaunched ? "" : "disabled"} onclick="showToast('Replayed step: ${step.action}')">Replay Step</button>
+				</div>
+
+				${candidatesHtml}
+
+				${
+					step.url !== undefined || step.action === "goto"
+						? `<div class="section-box">
+								<label class="field-label">URL</label>
+								<input class="input mono" value="${escapeHtml(step.url || "")}" style="width:100%;" />
+						   </div>`
+						: `<div class="section-box">
+								<div class="section-box-title"><span>Target Locator (Playwright)</span><span class="badge badge-ok">1 match</span></div>
+								<div class="field-grid">
+									<div><label class="field-label">testId</label><input class="input mono" value="${escapeHtml(step.target?.testId || "")}" style="width:100%;" /></div>
+									<div><label class="field-label">role</label><input class="input" value="${escapeHtml(step.target?.role || "")}" style="width:100%;" /></div>
+									<div><label class="field-label">name</label><input class="input" value="${escapeHtml(step.target?.name || "")}" style="width:100%;" /></div>
+									<div><label class="field-label">placeholder</label><input class="input" value="${escapeHtml(step.target?.placeholder || "")}" style="width:100%;" /></div>
+								</div>
+						   </div>`
+				}
+
+				${
+					step.action === "type" || step.action === "fill"
+						? `<div class="section-box">
+								<label class="field-label">Text ${step.secret ? "(Secret Masked)" : ""}</label>
+								<input class="input mono" type="${step.secret ? "password" : "text"}" value="${escapeHtml(step.text || "")}" style="width:100%;" />
+						   </div>`
+						: ""
+				}
+
+				<div class="section-box">
+					<div class="section-box-title"><span>Step Narration (Optional)</span><span style="font-size:10px;color:var(--muted);">${step.narration?.timing || "before_action"}</span></div>
+					<textarea class="textarea" rows="2" placeholder="Optional voiceover specifically synced to this step...">${escapeHtml(step.narration?.text || "")}</textarea>
+				</div>
+			`;
+
+			document.getElementById("uiActionSelect").onchange = (e) => {
+				step.action = e.target.value;
+				markDirty();
+				renderStageTree();
+				renderInspector();
+			};
+		}
+
+		window.applyPickedCandidate = (index) => {
+			const step = getActiveStep();
+			const cand = state.pickedCandidates?.[index];
+			if (!step || !cand) return;
+			step.target = { ...cand.target };
+			markDirty();
+			renderStageTree();
+			renderInspector();
+			showToast(`Applied locator: ${cand.label}`);
+		};
+
+		document.getElementById("tabFormBtn").onclick = () => {
+			state.inspectorTab = "form";
+			renderInspector();
+		};
+		document.getElementById("tabYamlBtn").onclick = () => {
+			state.inspectorTab = "yaml";
+			renderInspector();
+		};
+
+		// Render NarrationPanel
+		function renderNarration() {
+			const stage = getActiveStage();
+			document.getElementById("narrationStageLabel").textContent = stage ? stage.name : "";
+			const body = document.getElementById("narrationBody");
+			if (!stage) {
+				body.innerHTML = "";
+				return;
+			}
+			const nar = stage.narration || { text: "", voice: "af_heart", speed: 1 };
+
+			body.innerHTML = `
+				${
+					!state.kokoroReady
+						? `<div class="banner-amber" style="margin-bottom:10px;flex-direction:column;align-items:stretch;">
+								<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+									<div>
+										<div style="font-weight:600;">Kokoro TTS Model (On-Demand)</div>
+										<div style="font-size:11px;color:var(--muted);">82M ONNX · 28 offline voices</div>
+									</div>
+									<button class="btn btn-secondary btn-xs" onclick="state.kokoroReady=true;renderNarration();showToast('Kokoro ONNX cached under USER_DATA_PATH/models/kokoro');">Download Kokoro</button>
+								</div>
+						   </div>`
+						: ""
+				}
+
+				<div style="display:grid;grid-template-columns:1fr 74px;gap:6px;margin-bottom:8px;">
+					<div>
+						<label class="field-label">Kokoro Voice (28)</label>
+						<select class="select" id="voiceSelect" style="width:100%;">
+							<option value="af_heart" ${nar.voice === "af_heart" ? "selected" : ""}>Heart (en-us · Female)</option>
+							<option value="am_adam" ${nar.voice === "am_adam" ? "selected" : ""}>Adam (en-us · Male)</option>
+							<option value="af_bella" ${nar.voice === "af_bella" ? "selected" : ""}>Bella (en-us · Female)</option>
+							<option value="bm_daniel" ${nar.voice === "bm_daniel" ? "selected" : ""}>Daniel (en-gb · Male)</option>
+						</select>
+					</div>
+					<div>
+						<label class="field-label">Speed</label>
+						<input class="input" type="number" step="0.05" value="${nar.speed ?? 1}" style="width:100%;" />
+					</div>
+				</div>
+
+				<div style="margin-bottom:8px;">
+					<span class="field-label">Quick Directives</span>
+					<div style="display:flex;flex-wrap:wrap;gap:4px;">
+						${["[pause 1s]", "[emphasis]…[/emphasis]", "[slow]…[/slow]", "[pitch +2]…[/pitch]", "[voice am_adam]…[/voice]"]
+							.map((d) => `<button type="button" class="directive-chip" onclick="insertDirective('${d}')">${d}</button>`)
+							.join("")}
+					</div>
+				</div>
+
+				<div style="margin-bottom:10px;">
+					<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+						<label class="field-label" style="margin:0;">Stage Script</label>
+						<button class="btn btn-secondary btn-xs" onclick="playWebAudioChime();showToast('Playing Kokoro WAV preview...');">Preview Audio</button>
+					</div>
+					<textarea class="textarea" id="stageScriptTextarea" rows="5">${escapeHtml(nar.text)}</textarea>
+				</div>
+
+				<div class="section-box" style="margin:0;">
+					<div class="section-box-title">
+						<span>AI Suggest (Ollama)</span>
+						<span style="font-size:10px;color:#6ee7b7;">Connected · llama3.2</span>
+					</div>
+					<button class="btn btn-secondary btn-sm" style="width:100%;margin-bottom:6px;" onclick="state.ollamaSuggestion='Open your projects dashboard. [pause 600ms] Click [emphasis]Create Project[/emphasis] to spin up a new demo.';renderNarration();">
+						AI Suggest from Stage Steps
+					</button>
+					${
+						state.ollamaSuggestion
+							? `<div style="border-radius:8px;border:1px solid var(--accent-border);background:var(--accent-soft);padding:8px;font-size:11px;">
+									<div style="margin-bottom:6px;">${escapeHtml(state.ollamaSuggestion)}</div>
+									<div style="display:flex;justify-content:flex-end;gap:4px;">
+										<button class="btn btn-ghost btn-xs" onclick="state.ollamaSuggestion='';renderNarration();">Dismiss</button>
+										<button class="btn btn-primary btn-xs" onclick="getActiveStage().narration.text=state.ollamaSuggestion;state.ollamaSuggestion='';markDirty();renderNarration();">Replace Script</button>
+									</div>
+							   </div>`
+							: ""
+					}
+				</div>
+			`;
+
+			document.getElementById("stageScriptTextarea").oninput = (e) => {
+				stage.narration = { ...(stage.narration || { voice: "af_heart", speed: 1 }), text: e.target.value };
+				markDirty();
+			};
+		}
+
+		window.insertDirective = (tag) => {
+			const stage = getActiveStage();
+			if (!stage) return;
+			stage.narration = stage.narration || { text: "", voice: "af_heart", speed: 1 };
+			stage.narration.text = `${stage.narration.text} ${tag}`.trim();
+			markDirty();
+			renderNarration();
+		};
+
+		// Logs & Run Pipeline Simulation
+		function renderLogs() {
+			document.getElementById("logCount").textContent = String(state.logs.length);
+			const box = document.getElementById("logBox");
+			box.innerHTML = state.logs
+				.map((l) => {
+					const color = l.level === "success" ? "#6ee7b7" : l.level === "warn" ? "#fcd34d" : "#94a3b8";
+					return `<div style="color:${color};">[${l.level}] ${escapeHtml(l.text)}</div>`;
+				})
+				.join("");
+			box.scrollTop = box.scrollHeight;
+		}
+
+		document.getElementById("toggleLogsBtn").onclick = () => {
+			document.getElementById("logBox").classList.toggle("hidden");
+		};
+
+		function runSimulatedPipeline() {
+			const badge = document.getElementById("runStatusBadge");
+			const text = document.getElementById("runStatusText");
+			const runBtn = document.getElementById("runDemoBtn");
+			runBtn.disabled = true;
+
+			const phases = [
+				{ status: "RUNNING", msg: "Executing _auth (token masked ***) + 01-browser-tour in Playwright…", log: "Playwright recorded browser.webm + 240 .cursor.json v2 samples." },
+				{ status: "RENDERING", msg: "Running 02-cli-deploy in node-pty → terminal.cast → terminal.mp4…", log: "Captured DEPLOY_URL=https://demo.recordly.dev; rendered terminal.mp4 via bundled ffmpeg-static." },
+				{ status: "SYNTHESIZING", msg: "Synthesizing Kokoro TTS WAV tracks & autoCaptions…", log: "Rendered 01-browser-tour.wav (Heart) + 02-cli-deploy.wav (Adam)." },
+				{ status: "STITCHING", msg: "Stitching clips + ZoomRegions + AudioRegions → Product Launch Demo.recordly…", log: "Saved Product Launch Demo.recordly (3 ClipRegions, 3 ZoomRegions, 2 AudioRegions)." }
+			];
+
+			let i = 0;
+			const stepTimer = setInterval(() => {
+				if (i < phases.length) {
+					badge.className = "badge badge-ui";
+					badge.textContent = phases[i].status;
+					text.textContent = phases[i].msg;
+					state.logs.push({ level: "info", text: phases[i].log });
+					renderLogs();
+					i += 1;
+				} else {
+					clearInterval(stepTimer);
+					badge.className = "badge badge-ok";
+					badge.textContent = "COMPLETED";
+					text.textContent = "Ready! Click \"Open in Editor\" to customize zooms, cursor, wallpaper & export.";
+					state.logs.push({ level: "success", text: "Demo run completed -> linked Product Launch Demo.recordly." });
+					renderLogs();
+					runBtn.disabled = false;
+					state.recordlyProjectReady = true;
+					document.getElementById("openEditorBtn").classList.remove("hidden");
+					playWebAudioChime();
+					showToast("Demo complete! Click 'Open in Editor' to inspect the timeline.");
+				}
+			}, 550);
+		}
+
+		document.getElementById("runDemoBtn").onclick = runSimulatedPipeline;
+		document.getElementById("openEditorBtn").onclick = showEditorView;
+
+		// VideoEditor Preview Helpers
+		window.selectPreviewClip = (kind) => {
+			const label = document.getElementById("previewClipLabel");
+			const canvas = document.getElementById("previewClipCanvas");
+			const caption = document.getElementById("previewCaptionText");
+			if (kind === "terminal") {
+				label.textContent = "Clip 2: terminal.mp4 (cursorVisible: false)";
+				canvas.innerHTML = `<div class="terminal-preview" style="width:90%;text-align:left;"><div>$ npm run build &amp;&amp; ./deploy.sh</div><div>✓ <span class="term-hl">Live at https://demo.recordly.dev</span></div></div>`;
+				caption.textContent = "Now run the CLI build and watch Recordly highlight the deploy URL.";
+			} else {
+				label.textContent = "Clip 1: Playwright Browser Recording (.cursor.json v2)";
+				canvas.innerHTML = `<div><div style="font-size:15px;font-weight:700;margin-bottom:6px;">Automated Clicks → Auto-Zoom &amp; Pan</div><div style="font-size:12px;color:var(--muted);">Playwright telemetry drives smooth cursor spring physics, click ripples, and connected zooms.</div></div>`;
+				caption.textContent = "Click \"Create Project\" to launch your workspace.";
+			}
+		};
+
+		document.getElementById("toggleZoomPreviewBtn").onclick = () => {
+			document.getElementById("editorPreviewFrame").classList.toggle("zoomed");
+		};
+
+		// Save / New / Import buttons
+		document.getElementById("saveBtn").onclick = () => {
+			state.dirty = false;
+			document.getElementById("saveBtn").textContent = "Saved";
+			showToast("Saved demo.yaml, stages/*.yaml, and .recordly-demo.json");
+		};
+		document.getElementById("newDemoBtn").onclick = () => showToast("Created new Scripted Demo project.");
+		document.getElementById("importYamlBtn").onclick = () => showToast("Imported existing demo.yaml + stages/*.yaml folder.");
+
+		// Reference modal
+		function openCheatSheet() {
+			document.getElementById("cheatSheetModal").classList.remove("hidden");
+		}
+		document.getElementById("openCheatSheetBtn").onclick = openCheatSheet;
+		document.getElementById("closeCheatSheetBtn").onclick = () =>
+			document.getElementById("cheatSheetModal").classList.add("hidden");
+
+		function escapeHtml(str) {
+			return String(str)
+				.replace(/&/g, "&amp;")
+				.replace(/</g, "&lt;")
+				.replace(/>/g, "&gt;")
+				.replace(/"/g, "&quot;");
+		}
+
+		function renderAll() {
+			renderStageTree();
+			renderInspector();
+			renderNarration();
+			renderSessionBox();
+			renderLogs();
+		}
+
+		renderAll();
+		goToTourStep(0);
+	</script>
+</body>
+</html>
