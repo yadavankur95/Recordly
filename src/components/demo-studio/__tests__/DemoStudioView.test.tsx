@@ -22,7 +22,7 @@ import {
 } from "../demoRunnerApi";
 import { NarrationPanel } from "../NarrationPanel";
 import { StageTree } from "../StageTree";
-import { StepInspector } from "../StepInspector";
+import { StepInspector, switchUiStepAction } from "../StepInspector";
 
 vi.mock("@/components/video-editor/dashboard/SidebarCards", () => ({
 	SidebarCards: () => null,
@@ -675,6 +675,187 @@ describe("StepInspector", () => {
 			</I18nProvider>,
 		);
 		expect(scrollHtml).toContain('value="400"');
+	});
+
+	it("renders first-class UI fields for click button, typeDelay, exact, frameSelectors, wait condition, and pause", () => {
+		const stage = makeSampleStages()[1];
+
+		const clickHtml = renderToStaticMarkup(
+			<I18nProvider>
+				<StepInspector
+					stage={stage}
+					step={{
+						type: "ui",
+						action: "click",
+						button: "right",
+						target: {
+							text: "Submit",
+							exact: true,
+							frameSelectors: ["iframe#app"],
+						},
+						waitFor: { selector: ".done", timeout: 2500 },
+					}}
+					stepIndex={0}
+					sessionState={{ launched: false, pickMode: false, recordMode: false }}
+					lastPickedElement={null}
+					onChangeStep={vi.fn()}
+					onChangeStageFromYaml={vi.fn()}
+					onTogglePickMode={vi.fn(async () => undefined)}
+					onReplayStep={vi.fn(async () => undefined)}
+				/>
+			</I18nProvider>,
+		);
+		expect(clickHtml).toContain("Mouse Button");
+		expect(clickHtml).toContain("Exact match");
+		expect(clickHtml).toContain("Frame selectors (comma-separated)");
+		expect(clickHtml).toContain('value="iframe#app"');
+		expect(clickHtml).toContain("waitFor timeout (ms)");
+		expect(clickHtml).toContain('value="2500"');
+
+		const typeHtml = renderToStaticMarkup(
+			<I18nProvider>
+				<StepInspector
+					stage={stage}
+					step={{
+						type: "ui",
+						action: "type",
+						target: { label: "Email" },
+						value: "ada",
+						typeDelay: 45,
+					}}
+					stepIndex={0}
+					sessionState={{ launched: false, pickMode: false, recordMode: false }}
+					lastPickedElement={null}
+					onChangeStep={vi.fn()}
+					onChangeStageFromYaml={vi.fn()}
+					onTogglePickMode={vi.fn(async () => undefined)}
+					onReplayStep={vi.fn(async () => undefined)}
+				/>
+			</I18nProvider>,
+		);
+		expect(typeHtml).toContain("Type Delay (ms)");
+		expect(typeHtml).toContain('value="45"');
+		expect(typeHtml).toContain("Clear before typing");
+
+		const fillHtml = renderToStaticMarkup(
+			<I18nProvider>
+				<StepInspector
+					stage={stage}
+					step={{
+						type: "ui",
+						action: "fill",
+						target: { label: "Email" },
+						value: "ada",
+					}}
+					stepIndex={0}
+					sessionState={{ launched: false, pickMode: false, recordMode: false }}
+					lastPickedElement={null}
+					onChangeStep={vi.fn()}
+					onChangeStageFromYaml={vi.fn()}
+					onTogglePickMode={vi.fn(async () => undefined)}
+					onReplayStep={vi.fn(async () => undefined)}
+				/>
+			</I18nProvider>,
+		);
+		expect(fillHtml).not.toContain("Type Delay (ms)");
+		expect(fillHtml).not.toContain("Clear before typing");
+
+		const waitHtml = renderToStaticMarkup(
+			<I18nProvider>
+				<StepInspector
+					stage={stage}
+					step={{
+						type: "ui",
+						action: "wait",
+						condition: { type: "visible", target: { text: "Ready" }, timeout: 5000 },
+					}}
+					stepIndex={0}
+					sessionState={{ launched: true, pickMode: false, recordMode: false }}
+					lastPickedElement={{
+						tagName: "div",
+						candidates: [
+							{
+								target: { testId: "status-ready" },
+								score: 90,
+								label: '[data-testid="status-ready"]',
+								matches: 1,
+							},
+						],
+					}}
+					onChangeStep={vi.fn()}
+					onChangeStageFromYaml={vi.fn()}
+					onTogglePickMode={vi.fn(async () => undefined)}
+					onReplayStep={vi.fn(async () => undefined)}
+				/>
+			</I18nProvider>,
+		);
+		expect(waitHtml).toContain("Wait Condition (Visible Element)");
+		expect(waitHtml).toContain("Condition Target");
+		expect(waitHtml).toContain("Condition Timeout (ms)");
+		expect(waitHtml).toContain('value="5000"');
+		expect(waitHtml).toContain("Pick Element");
+		expect(waitHtml).toContain("1 match");
+
+		const pauseHtml = renderToStaticMarkup(
+			<I18nProvider>
+				<StepInspector
+					stage={stage}
+					step={{ type: "ui", action: "pause", pause: 1.5 }}
+					stepIndex={0}
+					sessionState={{ launched: false, pickMode: false, recordMode: false }}
+					lastPickedElement={null}
+					onChangeStep={vi.fn()}
+					onChangeStageFromYaml={vi.fn()}
+					onTogglePickMode={vi.fn(async () => undefined)}
+					onReplayStep={vi.fn(async () => undefined)}
+				/>
+			</I18nProvider>,
+		);
+		expect(pauseHtml).toContain("Pause after (s)");
+		expect(pauseHtml).not.toContain("Timeout (s)");
+		expect(pauseHtml).not.toContain("waitFor text");
+	});
+
+	it("transitions step shape cleanly when switching UI actions", () => {
+		const waitStep = switchUiStepAction(
+			{ type: "ui", action: "click", target: { testId: "save" }, pause: 0.3 },
+			"wait",
+		);
+		expect(waitStep).toEqual({
+			type: "ui",
+			action: "wait",
+			condition: { type: "visible", target: { testId: "save" } },
+			pause: 0.3,
+		});
+
+		const backToHover = switchUiStepAction(waitStep, "hover");
+		expect(backToHover).toEqual({
+			type: "ui",
+			action: "hover",
+			target: { testId: "save" },
+			pause: 0.3,
+		});
+
+		const pauseStep = switchUiStepAction(
+			{
+				type: "ui",
+				action: "click",
+				target: { testId: "save" },
+				waitFor: { text: "Saved" },
+			},
+			"pause",
+		);
+		expect(pauseStep).toEqual({
+			type: "ui",
+			action: "pause",
+			pause: 1,
+		});
+
+		const scrollStep = switchUiStepAction({ type: "ui", action: "click" }, "scroll");
+		expect(scrollStep.value).toBe("400");
+
+		const pressStep = switchUiStepAction({ type: "ui", action: "click" }, "press");
+		expect(pressStep.value).toBe("Enter");
 	});
 });
 

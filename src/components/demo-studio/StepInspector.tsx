@@ -59,7 +59,7 @@ const TARGET_UI_ACTIONS = new Set<DemoStudioUiAction>([
 	"press",
 ]);
 
-function switchUiStepAction(
+export function switchUiStepAction(
 	step: DemoStudioUiStep,
 	nextAction: DemoStudioUiAction,
 ): DemoStudioUiStep {
@@ -528,8 +528,7 @@ function UiStepEditor({
 	const needsWaitCondition = step.action === "wait";
 	const showsTarget = !needsUrl && !needsScript && step.action !== "pause" && !needsWaitCondition;
 	const canPickTarget = showsTarget || needsWaitCondition;
-	const targetLabel =
-		needsKey || needsScroll ? "Target Locator (optional)" : "Target Locator";
+	const targetLabel = needsKey || needsScroll ? "Target Locator (optional)" : "Target Locator";
 	const scrollState = needsScroll ? parseScrollValue(step) : null;
 
 	const updateWaitFor = (patch: Partial<NonNullable<DemoStudioUiStep["waitFor"]>>) => {
@@ -673,9 +672,7 @@ function UiStepEditor({
 							onChange({
 								...step,
 								button:
-									value === "left"
-										? undefined
-										: (value as "right" | "middle"),
+									value === "left" ? undefined : (value as "right" | "middle"),
 							})
 						}
 					>

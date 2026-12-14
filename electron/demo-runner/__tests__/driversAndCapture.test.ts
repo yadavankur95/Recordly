@@ -31,6 +31,7 @@ import {
 	PlaywrightUiDriver,
 	resolveElectronLaunchConfig,
 	resolveMacAppExecutable,
+	resolveStepTimeoutMs,
 } from "../uiDriver";
 import { buildVariableContext } from "../variables";
 
@@ -60,6 +61,7 @@ interface MockLocatorHandle {
 	fill: ReturnType<typeof vi.fn>;
 	clear: ReturnType<typeof vi.fn>;
 	pressSequentially: ReturnType<typeof vi.fn>;
+	selectOption: ReturnType<typeof vi.fn>;
 	dispatchEvent: ReturnType<typeof vi.fn>;
 	scrollIntoViewIfNeeded: ReturnType<typeof vi.fn>;
 	waitFor: ReturnType<typeof vi.fn>;
@@ -81,6 +83,7 @@ function createMockLocator(
 	const fill = vi.fn().mockResolvedValue(undefined);
 	const clear = vi.fn().mockResolvedValue(undefined);
 	const pressSequentially = vi.fn().mockResolvedValue(undefined);
+	const selectOption = vi.fn().mockResolvedValue(["us"]);
 	const dispatchEvent = vi.fn().mockResolvedValue(undefined);
 	const scrollIntoViewIfNeeded = vi.fn().mockResolvedValue(undefined);
 	const waitFor = vi.fn().mockResolvedValue(undefined);
@@ -94,7 +97,7 @@ function createMockLocator(
 		fill,
 		clear,
 		pressSequentially,
-		selectOption: vi.fn().mockResolvedValue(undefined),
+		selectOption,
 		press: vi.fn().mockResolvedValue(undefined),
 		dispatchEvent,
 		scrollIntoViewIfNeeded,
@@ -122,6 +125,7 @@ function createMockLocator(
 		fill,
 		clear,
 		pressSequentially,
+		selectOption,
 		dispatchEvent,
 		scrollIntoViewIfNeeded,
 		waitFor,
@@ -565,6 +569,120 @@ describe("PlaywrightUiDriver & CursorTelemetryCollector", () => {
 		// Focus click releases mouseup after 35ms, before the 1200ms sequential typing runs.
 		expect(textSamples[2].timeMs - textSamples[1].timeMs).toBe(35);
 		expect(textSamples[3].timeMs).toBeGreaterThanOrEqual(textSamples[1].timeMs + 1200);
+	});
+
+	it("emits cursor move + click + mouseup telemetry on select and forwards step.timeout", async () => {
+		let clock = 200;
+		const handle = createMockLocator({ x: 300, y: 150, width: 200, height: 100 });
+		const { page } = createMockPage({
+			viewport: { width: 1000, height: 500 },
+			locatorHandle: handle,
+			onMouseMove: () => {
+				clock += 15;
+			},
+		});
+
+		const driver = PlaywrightUiDriver.forExistingPage(page, { now: () => clock });
+		driver.startTelemetry(200);
+
+		await driver.execute({
+			type: "ui",
+			action: "select",
+			target: { label: "Region" },
+			value: "eu-west",
+			timeout: 4,
+		});
+
+		expect(handle.selectOption).toHaveBeenCalledWith("eu-west", { timeout: 4000 });
+		const samples = driver.getTelemetrySamples();
+		expect(samples.length).toBeGreaterThanOrEqual(3);
+		expect(samples.slice(-2).map((s) => s.interactionType)).toEqual(["click", "mouseup"]);
+		expect(samples.slice(0, -2).every((s) => s.interactionType === "move")).toBe(true);
+		expect(samples.every((s) => s.cursorType === "pointer")).toBe(true);
+		expect(samples[samples.length - 2]).toMatchObject({
+			interactionType: "click",
+			cursorType: "pointer",
+			cx: 0.4,
+			cy: 0.4,
+		});
+	});
+
+	it("scrolls target into view with step.timeout and glides arrow cursor onto target", async () => {
+		let clock = 50;
+		const handle = createMockLocator({ x: 450, y: 200, width: 100, height: 100 });
+		const { page } = createMockPage({
+			viewport: { width: 1000, height: 500 },
+			locatorHandle: handle,
+			onMouseMove: () => {
+				clock += 10;
+			},
+		});
+
+		const driver = PlaywrightUiDriver.forExistingPage(page, { now: () => clock });
+		driver.startTelemetry(50);
+
+		await driver.execute({
+			type: "ui",
+			action: "scroll",
+			target: { text: "Billing History" },
+			timeout: 6,
+		});
+
+		expect(handle.scrollIntoViewIfNeeded).toHaveBeenCalledWith({ timeout: 6000 });
+		const samples = driver.getTelemetrySamples();
+		expect(samples).toEqual([
+			expect.objectContaining({
+				interactionType: "move",
+				cursorType: "arrow",
+				cx: 0.5,
+				cy: 0.5,
+			}),
+		]);
+	});
+
+	it("resolves step timeouts and propagates them across goto, click, waitFor, and wait condition", async () => {
+		expect(resolveStepTimeoutMs(undefined, 10_000)).toBe(10_000);
+		expect(resolveStepTimeoutMs(0, 10_000)).toBe(10_000);
+		expect(resolveStepTimeoutMs(-2, 10_000)).toBe(10_000);
+		expect(resolveStepTimeoutMs(7.5, 10_000)).toBe(7500);
+
+		const { page, handle } = createMockPage();
+		const driver = PlaywrightUiDriver.forExistingPage(page);
+
+		await driver.execute({
+			type: "ui",
+			action: "goto",
+			url: "https://example.com/start",
+			timeout: 12,
+			waitFor: { url: "**/start" },
+		});
+		expect(page.goto).toHaveBeenCalledWith("https://example.com/start", {
+			waitUntil: "domcontentloaded",
+			timeout: 12_000,
+		});
+		expect(page.waitForURL).toHaveBeenCalledWith("**/start", { timeout: 12_000 });
+
+		await driver.execute({
+			type: "ui",
+			action: "click",
+			target: { testId: "menu" },
+			button: "right",
+			timeout: 5,
+			waitFor: { selector: ".ready", timeout: 2500 },
+		});
+		expect(handle.click).toHaveBeenCalledWith({ button: "right", timeout: 5000 });
+		expect(page.waitForSelector).toHaveBeenCalledWith(".ready", {
+			state: "visible",
+			timeout: 2500,
+		});
+
+		await driver.execute({
+			type: "ui",
+			action: "wait",
+			timeout: 8,
+			condition: { type: "visible", target: { text: "Done" } },
+		});
+		expect(handle.waitFor).toHaveBeenCalledWith({ state: "visible", timeout: 8000 });
 	});
 
 	it("resolves macOS .app bundle executable for Electron apps", () => {

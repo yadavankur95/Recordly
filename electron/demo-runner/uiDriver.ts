@@ -1071,8 +1071,9 @@ export class PlaywrightUiDriver implements UiDriver {
 			interactionType: "click",
 			mouseButton: 1,
 			cursorType: "pointer",
-			action: (locator, timeoutMs) =>
-				locator.selectOption(step.value ?? "", { timeout: timeoutMs }),
+			action: async (locator, timeoutMs) => {
+				await locator.selectOption(step.value ?? "", { timeout: timeoutMs });
+			},
 		});
 	}
 
@@ -1268,7 +1269,8 @@ export class PlaywrightUiDriver implements UiDriver {
 		waitFor: NonNullable<UiStep["waitFor"]>,
 		stepTimeoutSeconds?: number,
 	): Promise<void> {
-		const timeout = waitFor.timeout ?? resolveStepTimeoutMs(stepTimeoutSeconds, DEFAULT_TIMEOUT);
+		const timeout =
+			waitFor.timeout ?? resolveStepTimeoutMs(stepTimeoutSeconds, DEFAULT_TIMEOUT);
 
 		if (waitFor.text !== undefined) {
 			const visible = (loc: Locator): Locator =>
