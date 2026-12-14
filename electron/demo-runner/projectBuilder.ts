@@ -279,7 +279,13 @@ export function mergeSegmentCursorTelemetry(
 	entries: SegmentCursorMergeEntry[],
 ): DemoProjectCursorTelemetryPoint[] {
 	const merged: DemoProjectCursorTelemetryPoint[] = [];
-	let cursorHidden = false;
+	let cursorVisibleState: boolean | null = null;
+	const hasVisibilityTransitions = entries.some(
+		(entry) =>
+			entry.kind === "terminal" ||
+			(Array.isArray(entry.cursorSamples) &&
+				entry.cursorSamples.some((sample) => typeof sample.cursorVisible === "boolean")),
+	);
 
 	for (const entry of entries) {
 		const segmentStartMs = Math.max(0, Math.round(entry.startMs));
@@ -292,7 +298,7 @@ export function mergeSegmentCursorTelemetry(
 				cy: 0.5,
 				cursorVisible: false,
 			});
-			cursorHidden = true;
+			cursorVisibleState = false;
 			continue;
 		}
 
@@ -344,7 +350,10 @@ export function mergeSegmentCursorTelemetry(
 			};
 		});
 
-		if (cursorHidden) {
+		const needsVisibilityAnchor =
+			cursorVisibleState === false ||
+			(cursorVisibleState === null && hasVisibilityTransitions);
+		if (needsVisibilityAnchor) {
 			if (scaledPoints.length === 0) {
 				merged.push({
 					timeMs: segmentStartMs,
@@ -352,11 +361,14 @@ export function mergeSegmentCursorTelemetry(
 					cy: 0.5,
 					cursorVisible: true,
 				});
+				cursorVisibleState = true;
 			} else if (scaledPoints[0].timeMs === segmentStartMs) {
-				scaledPoints[0] = {
-					...scaledPoints[0],
-					cursorVisible: true,
-				};
+				if (typeof scaledPoints[0].cursorVisible !== "boolean") {
+					scaledPoints[0] = {
+						...scaledPoints[0],
+						cursorVisible: true,
+					};
+				}
 			} else {
 				merged.push({
 					timeMs: segmentStartMs,
@@ -364,8 +376,14 @@ export function mergeSegmentCursorTelemetry(
 					cy: scaledPoints[0].cy,
 					cursorVisible: true,
 				});
+				cursorVisibleState = true;
 			}
-			cursorHidden = false;
+		}
+
+		for (const point of scaledPoints) {
+			if (typeof point.cursorVisible === "boolean") {
+				cursorVisibleState = point.cursorVisible;
+			}
 		}
 
 		merged.push(...scaledPoints);

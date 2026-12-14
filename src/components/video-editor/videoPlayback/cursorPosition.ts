@@ -29,7 +29,10 @@ export function isRecordedCursorVisible(
 		if (transitions[mid].timeMs <= timeMs) lo = mid + 1;
 		else hi = mid;
 	}
-	return transitions[lo - 1]?.cursorVisible === true;
+	if (lo === 0) {
+		return transitions[0].cursorVisible === false;
+	}
+	return transitions[lo - 1].cursorVisible === true;
 }
 
 /** Linearly interpolate the neighboring telemetry samples at a media timestamp. */

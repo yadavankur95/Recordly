@@ -15,6 +15,8 @@ vi.mock("electron", () => {
 	};
 });
 
+import type { CursorTelemetryPoint } from "../../../src/components/video-editor/types";
+import { isRecordedCursorVisible } from "../../../src/components/video-editor/videoPlayback/cursorPosition";
 import { DEFAULT_WALLPAPER_PATH } from "../../../src/lib/wallpapers";
 import { isLoadableProjectData } from "../../ipc/project/manager";
 import {
@@ -82,24 +84,32 @@ describe("projectBuilder", () => {
 				},
 			]);
 
-			// 1000x1000 into 1920x1080: scale = 1.08, scaled width = 1080, offsetX = 420 => cx=0 maps to 420/1920 = 0.21875
+			// Initial browser segment gets cursorVisible: true at segmentStartMs = 0 when later segments toggle visibility
 			expect(merged[0]).toMatchObject({
+				timeMs: 0,
+				cy: 0,
+				cursorVisible: true,
+			});
+			expect(merged[0].cx).toBeCloseTo(420 / 1920, 6);
+
+			// 1000x1000 into 1920x1080: scale = 1.08, scaled width = 1080, offsetX = 420 => cx=0 maps to 420/1920 = 0.21875
+			expect(merged[1]).toMatchObject({
 				timeMs: 500,
 				cy: 0,
 				interactionType: "move",
 			});
-			expect(merged[0].cx).toBeCloseTo(420 / 1920, 6);
+			expect(merged[1].cx).toBeCloseTo(420 / 1920, 6);
 
-			expect(merged[1]).toMatchObject({
+			expect(merged[2]).toMatchObject({
 				timeMs: 1500,
 				interactionType: "click",
 				mouseButton: 1,
 			});
-			expect(merged[1].cx).toBeCloseTo(0.5, 6);
-			expect(merged[1].cy).toBeCloseTo(0.5, 6);
+			expect(merged[2].cx).toBeCloseTo(0.5, 6);
+			expect(merged[2].cy).toBeCloseTo(0.5, 6);
 
 			// Terminal segment hides cursor at segmentStartMs = 4000
-			expect(merged[2]).toEqual({
+			expect(merged[3]).toEqual({
 				timeMs: 4000,
 				cx: 0.5,
 				cy: 0.5,
@@ -107,19 +117,27 @@ describe("projectBuilder", () => {
 			});
 
 			// Next browser segment restores cursorVisible: true at segmentStartMs = 7000
-			expect(merged[3]).toEqual({
+			expect(merged[4]).toEqual({
 				timeMs: 7000,
 				cx: 0.25,
 				cy: 0.75,
 				cursorVisible: true,
 			});
 
-			expect(merged[4]).toMatchObject({
+			expect(merged[5]).toMatchObject({
 				timeMs: 7400,
 				cx: 0.25,
 				cy: 0.75,
 				interactionType: "click",
 			});
+
+			const playbackSamples = merged as unknown as CursorTelemetryPoint[];
+			expect(isRecordedCursorVisible(playbackSamples, 0)).toBe(true);
+			expect(isRecordedCursorVisible(playbackSamples, 500)).toBe(true);
+			expect(isRecordedCursorVisible(playbackSamples, 3999)).toBe(true);
+			expect(isRecordedCursorVisible(playbackSamples, 4000)).toBe(false);
+			expect(isRecordedCursorVisible(playbackSamples, 6999)).toBe(false);
+			expect(isRecordedCursorVisible(playbackSamples, 7000)).toBe(true);
 		});
 
 		it("sets cursorVisible: true directly on a browser sample at segmentStartMs and handles empty browser samples", () => {

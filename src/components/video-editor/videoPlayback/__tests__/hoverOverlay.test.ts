@@ -13,6 +13,7 @@ import { normalizeCursorTelemetrySamples } from "../../../../../electron/ipc/cur
 import type { CursorTelemetryPoint } from "../../types";
 import { projectHoverBoundsToViewport } from "../cursorClickEffects";
 import { getCursorIdleIntervals, getCursorIdleOpacity } from "../cursorIdleVisibility";
+import { interpolateCursorPosition, isRecordedCursorVisible } from "../cursorPosition";
 import { findLatestStableCursorType, getActiveHoverState } from "../cursorVisualState";
 
 const point = (
@@ -183,6 +184,31 @@ describe("hover overlay support", () => {
 			expect(rect?.y).toBeCloseTo(250);
 			expect(rect?.width).toBeCloseTo(400);
 			expect(rect?.height).toBeCloseTo(100);
+		});
+	});
+
+	describe("isRecordedCursorVisible", () => {
+		it("treats cursor as visible before a later cursorVisible: false transition and hidden during terminal spans", () => {
+			const samples: CursorTelemetryPoint[] = [
+				point(510, { interactionType: "move", cursorType: "pointer" }),
+				point(29000, { cursorVisible: false }),
+				point(29920, { cursorVisible: true }),
+			];
+
+			expect(isRecordedCursorVisible(samples, 0)).toBe(true);
+			expect(isRecordedCursorVisible(samples, 510)).toBe(true);
+			expect(isRecordedCursorVisible(samples, 28999)).toBe(true);
+			expect(isRecordedCursorVisible(samples, 29000)).toBe(false);
+			expect(isRecordedCursorVisible(samples, 29500)).toBe(false);
+			expect(isRecordedCursorVisible(samples, 29920)).toBe(true);
+			expect(interpolateCursorPosition(samples, 510)).toEqual({ cx: 0.5, cy: 0.5 });
+		});
+
+		it("treats cursor as hidden before a leading cursorVisible: true transition", () => {
+			const samples: CursorTelemetryPoint[] = [point(500, { cursorVisible: true })];
+			expect(isRecordedCursorVisible(samples, 0)).toBe(false);
+			expect(isRecordedCursorVisible(samples, 499)).toBe(false);
+			expect(isRecordedCursorVisible(samples, 500)).toBe(true);
 		});
 	});
 });
