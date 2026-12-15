@@ -20,10 +20,13 @@ import { isRecordedCursorVisible } from "../../../src/components/video-editor/vi
 import { DEFAULT_WALLPAPER_PATH } from "../../../src/lib/wallpapers";
 import { isLoadableProjectData } from "../../ipc/project/manager";
 import {
+	alignNarrationsToNormalizedSegments,
 	buildDemoCaptionCues,
 	buildDemoZoomRegions,
 	buildEditorProjectData,
+	buildNormalizeFilterArgs,
 	mergeSegmentCursorTelemetry,
+	resolveSegmentTargetDurationSec,
 } from "../projectBuilder";
 
 describe("projectBuilder", () => {
@@ -661,6 +664,101 @@ describe("projectBuilder", () => {
 			});
 			expect(project.editor.borderRadius).toBe(12);
 			expect(project.editor.wallpaper).toBe("/wallpapers/tahoe-dark.jpg");
+		});
+	});
+
+	describe("padding & narration alignment helpers", () => {
+		it("adds tpad stop_mode=clone when requestedDurationMs exceeds probed video duration and omits it otherwise", () => {
+			const meta = {
+				width: 1920,
+				height: 1080,
+				duration: 1.5,
+				frameRate: 30,
+				codec: "h264",
+				hasAudio: false,
+			};
+			const format = { width: 1920, height: 1080, fps: 30 };
+
+			const unpadded = buildNormalizeFilterArgs("/tmp/seg.mp4", meta, format, 1500);
+			expect(unpadded.outputDurationSec).toBeCloseTo(1.5, 6);
+			expect(unpadded.filterComplex).not.toContain("tpad");
+
+			const padded = buildNormalizeFilterArgs("/tmp/seg.mp4", meta, format, 4210);
+			// 4.21s at 30fps rounds up to 127 frames = 4.2333...s
+			expect(padded.outputDurationSec).toBeGreaterThanOrEqual(4.21);
+			expect(padded.filterComplex).toContain("tpad=stop_mode=clone:stop_duration=");
+			expect(padded.filterComplex).toContain(
+				`atrim=duration=${padded.outputDurationSec.toFixed(3)}`,
+			);
+			expect(resolveSegmentTargetDurationSec(1.5, 4200, 30)).toBeCloseTo(4.2, 6);
+		});
+
+		it("aligns narrations with segmentId onto normalized segment start times with zero drift", () => {
+			const plannedSegments = [
+				{
+					id: "seg-0",
+					kind: "browser" as const,
+					videoPath: "/tmp/0.mp4",
+					durationMs: 3500,
+				},
+				{
+					id: "seg-1",
+					kind: "terminal" as const,
+					videoPath: "/tmp/1.mp4",
+					durationMs: 2000,
+				},
+				{
+					id: "seg-2",
+					kind: "browser" as const,
+					videoPath: "/tmp/2.mp4",
+					durationMs: 1500,
+				},
+			];
+			const normalizedSegments = [
+				{ segment: plannedSegments[0], startMs: 0, durationMs: 3533 },
+				{ segment: plannedSegments[1], startMs: 3533, durationMs: 2000 },
+				{ segment: plannedSegments[2], startMs: 5533, durationMs: 1500 },
+			];
+			const aligned = alignNarrationsToNormalizedSegments(
+				[
+					{
+						id: "n0",
+						segmentId: "seg-0",
+						startMs: 0,
+						durationMs: 3500,
+						audioPath: "/tmp/n0.wav",
+					},
+					{
+						id: "n1",
+						segmentId: "seg-1",
+						startMs: 3500,
+						durationMs: 1800,
+						audioPath: "/tmp/n1.wav",
+					},
+					{
+						id: "n2",
+						segmentId: "seg-2",
+						startMs: 5700,
+						durationMs: 1000,
+						audioPath: "/tmp/n2.wav",
+					},
+					{
+						id: "manual",
+						startMs: 400,
+						durationMs: 500,
+						audioPath: "/tmp/manual.wav",
+					},
+				],
+				plannedSegments,
+				normalizedSegments,
+			);
+
+			expect(aligned.map((n) => ({ id: n.id, startMs: n.startMs }))).toEqual([
+				{ id: "n0", startMs: 0 },
+				{ id: "n1", startMs: 3533 },
+				{ id: "n2", startMs: 5733 },
+				{ id: "manual", startMs: 400 },
+			]);
 		});
 	});
 });

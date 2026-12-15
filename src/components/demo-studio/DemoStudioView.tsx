@@ -55,6 +55,7 @@ import type {
 	DemoStudioSettings,
 	DemoStudioStage,
 	DemoStudioStep,
+	DemoStudioTarget,
 } from "@/shared/demoStudioTypes";
 import { createDefaultStage, demoRunnerApi } from "./demoRunnerApi";
 import { type KokoroInstallProgressState, NarrationPanel } from "./NarrationPanel";
@@ -83,6 +84,98 @@ const DEFAULT_STUDIO_SETTINGS: DemoStudioSettings = {
 		wordWrap: true,
 	},
 };
+
+const TARGETLESS_UI_ACTIONS = new Set(["goto", "spaNavigate", "evaluate", "pause"]);
+
+/**
+ * Apply a picked target locator to a UI step when its target slot is empty.
+ * `wait` steps store their locator under `condition.target` instead of `target`.
+ */
+export function applyPickedTargetToStep(
+	step: DemoStudioStep,
+	target: DemoStudioTarget,
+): DemoStudioStep {
+	if (step.type !== "ui" || TARGETLESS_UI_ACTIONS.has(step.action)) {
+		return step;
+	}
+	if (step.action === "wait") {
+		const hasConditionTarget =
+			step.condition?.target && Object.keys(step.condition.target).length > 0;
+		if (hasConditionTarget) return step;
+		return {
+			...step,
+			condition: {
+				type: "visible",
+				target,
+				...(step.condition?.timeout !== undefined
+					? { timeout: step.condition.timeout }
+					: {}),
+			},
+		};
+	}
+	const hasTarget = step.target && Object.keys(step.target).length > 0;
+	if (hasTarget) return step;
+	return { ...step, target };
+}
+
+export interface StartDemoProjectRunParams {
+	activeProject: DemoStudioProject | null;
+	dirty: boolean;
+	isRunning: boolean;
+	stageName?: string;
+	persistProject: (project: DemoStudioProject) => Promise<DemoStudioProject>;
+	runProject?: (options: {
+		projectDir?: string;
+		stageName?: string;
+	}) => Promise<{ runId: string }>;
+	setLogsOpen: (open: boolean) => void;
+	setRunProgress: (
+		updater:
+			| DemoStudioRunProgress
+			| null
+			| ((current: DemoStudioRunProgress | null) => DemoStudioRunProgress | null),
+	) => void;
+	onError: (message: string) => void;
+}
+
+/**
+ * Persist unsaved edits (if dirty) and start a full or single-stage demo recording run.
+ */
+export async function startDemoProjectRun({
+	activeProject,
+	dirty,
+	isRunning,
+	stageName,
+	persistProject,
+	runProject = demoRunnerApi.runProject,
+	setLogsOpen,
+	setRunProgress,
+	onError,
+}: StartDemoProjectRunParams): Promise<boolean> {
+	if (!activeProject || isRunning) return false;
+	try {
+		const saved = dirty ? await persistProject(activeProject) : activeProject;
+		setLogsOpen(true);
+		setRunProgress({
+			runId: "pending",
+			status: "preparing",
+			...(stageName ? { stageName } : {}),
+			message: stageName ? `Preparing stage "${stageName}" run…` : "Preparing demo run…",
+		});
+		const result = await runProject({
+			projectDir: saved.projectDir,
+			...(stageName ? { stageName } : {}),
+		});
+		setRunProgress((current) =>
+			current?.runId === "pending" ? { ...current, runId: result.runId } : current,
+		);
+		return true;
+	} catch (error) {
+		setRunProgress(null);
+		onError(error instanceof Error ? error.message : String(error));
+		return false;
+	}
+}
 
 function mergeProjectSettings(settings?: DemoStudioSettings): DemoStudioSettings {
 	return {
@@ -560,6 +653,7 @@ export function DemoStudioView({ onOpenRecordlyProject }: DemoStudioViewProps) {
 	const [runProgress, setRunProgress] = useState<DemoStudioRunProgress | null>(null);
 	const [logs, setLogs] = useState<DemoStudioLogEntry[]>([]);
 	const [logsOpen, setLogsOpen] = useState(false);
+	const runStartingRef = useRef(false);
 
 	const isRunning = Boolean(
 		runProgress &&
@@ -669,6 +763,7 @@ export function DemoStudioView({ onOpenRecordlyProject }: DemoStudioViewProps) {
 			const topCandidate = payload.candidates[0];
 			if (!topCandidate) return;
 
+			let changed = false;
 			setActiveProject((current) => {
 				if (!current || !activeStageId || activeStepIndex === null) return current;
 				return {
@@ -676,16 +771,19 @@ export function DemoStudioView({ onOpenRecordlyProject }: DemoStudioViewProps) {
 					stages: current.stages.map((stage) => {
 						if (stage.id !== activeStageId) return stage;
 						const step = stage.steps[activeStepIndex];
-						if (!step || step.type !== "ui") return stage;
-						const hasTarget = step.target && Object.keys(step.target).length > 0;
-						if (hasTarget) return stage;
+						if (!step) return stage;
+						const updated = applyPickedTargetToStep(step, topCandidate.target);
+						if (updated === step) return stage;
+						changed = true;
 						const nextSteps = [...stage.steps];
-						nextSteps[activeStepIndex] = { ...step, target: topCandidate.target };
+						nextSteps[activeStepIndex] = updated;
 						return { ...stage, steps: nextSteps };
 					}),
 				};
 			});
-			setDirty(true);
+			if (changed) {
+				setDirty(true);
+			}
 		},
 		[activeStageId, activeStepIndex],
 	);
@@ -912,6 +1010,25 @@ export function DemoStudioView({ onOpenRecordlyProject }: DemoStudioViewProps) {
 		}
 	};
 
+	const startRun = async (stageName?: string) => {
+		if (!activeProject || isRunning || runStartingRef.current) return;
+		runStartingRef.current = true;
+		try {
+			await startDemoProjectRun({
+				activeProject,
+				dirty,
+				isRunning,
+				stageName,
+				persistProject,
+				setLogsOpen,
+				setRunProgress,
+				onError: (message) => toast.error(message),
+			});
+		} finally {
+			runStartingRef.current = false;
+		}
+	};
+
 	const handleRunDemo = async () => {
 		if (!activeProject) return;
 		if (isRunning) {
@@ -922,24 +1039,11 @@ export function DemoStudioView({ onOpenRecordlyProject }: DemoStudioViewProps) {
 			}
 			return;
 		}
-		try {
-			const saved = dirty ? await persistProject(activeProject) : activeProject;
-			setLogsOpen(true);
-			setRunProgress({
-				runId: "pending",
-				status: "preparing",
-				message: "Preparing demo run…",
-			});
-			const result = await demoRunnerApi.runProject({
-				projectDir: saved.projectDir,
-			});
-			setRunProgress((current) =>
-				current?.runId === "pending" ? { ...current, runId: result.runId } : current,
-			);
-		} catch (error) {
-			setRunProgress(null);
-			toast.error(error instanceof Error ? error.message : String(error));
-		}
+		await startRun();
+	};
+
+	const handleRunStage = async (stageName: string) => {
+		await startRun(stageName);
 	};
 
 	const handleInstallPlaywright = async () => {
@@ -1322,6 +1426,9 @@ export function DemoStudioView({ onOpenRecordlyProject }: DemoStudioViewProps) {
 						stages={activeProject.stages}
 						activeStageId={activeStageId}
 						activeStepIndex={activeStepIndex}
+						isRunning={isRunning}
+						runningStageName={isRunning ? (runProgress?.stageName ?? null) : null}
+						onRunStage={(stageName) => void handleRunStage(stageName)}
 						onSelectStage={(stageId) => {
 							setActiveStageId(stageId);
 							const stage = activeProject.stages.find((s) => s.id === stageId);

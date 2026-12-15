@@ -17,6 +17,8 @@ vi.mock("electron", () => {
 	};
 });
 
+import type { CursorTelemetryPoint as EditorCursorTelemetryPoint } from "../../../src/components/video-editor/types";
+import { isRecordedCursorVisible } from "../../../src/components/video-editor/videoPlayback/cursorPosition";
 import type {
 	DemoStudioLogEntry,
 	DemoStudioRunProgress,
@@ -31,10 +33,12 @@ import {
 	sliceCursorSamplesForRange,
 	splitIntoSegmentBlocks,
 } from "../orchestrator";
-import type {
-	BuildDemoProjectInput,
-	BuildDemoProjectResult,
-	DemoEditorProjectData,
+import {
+	type BuildDemoProjectInput,
+	buildEditorProjectData,
+	type BuildDemoProjectResult,
+	type DemoEditorProjectData,
+	mergeSegmentCursorTelemetry,
 } from "../projectBuilder";
 import { AUTH_STAGE_NAME, DEFAULT_AUTH_PREAMBLE, type UiStep } from "../schema";
 import { TerminalRecorder } from "../terminalRecorder";
@@ -603,13 +607,14 @@ describe("orchestrator", () => {
 
 			// Narration timeline offsets:
 			// seg-0 (browser): [0..1000], stage start = 0, step 0 before_action = 0
-			// seg-1 (terminal): [1000..3000], step 1 after_action = 1000 + 2000 = 3000
-			// seg-2 (browser): [3000..4000], step 2 before_action = 3000 + 0 = 3000
+			// seg-1 (terminal): raw 2000ms, step 1 after_action = 1000 + 2000 = 3000 (duration 800ms) -> padded to 2800ms [1000..3800]
+			// seg-2 (browser): [3800..4800], step 2 before_action = 3800 + 0 = 3800
+			expect(built.segments.map((s) => s.durationMs)).toEqual([1000, 2800, 1000]);
 			expect(built.narrations.map((n) => ({ text: n.text, startMs: n.startMs }))).toEqual([
 				{ text: "Starting mixed flow.", startMs: 0 },
 				{ text: "Before first click.", startMs: 0 },
 				{ text: "After CLI step.", startMs: 3000 },
-				{ text: "Fill captured job.", startMs: 3000 },
+				{ text: "Fill captured job.", startMs: 3800 },
 			]);
 
 			// DemoProject.linkedRecordlyProjectPath persisted
@@ -970,6 +975,631 @@ describe("orchestrator", () => {
 					hoverEndMs: 600,
 				},
 			]);
+		});
+
+		it("pads a browser segment shorter than its stage narration and shifts subsequent segments, narrations, captions, zooms, and telemetry", async () => {
+			const projectDir = makeTempDir();
+			const recordingsDir = makeTempDir("recordly-recs-");
+			let clock = 1000;
+			let buildInput: BuildDemoProjectInput | null = null;
+			const telemetrySamples: CursorTelemetryPoint[] = [];
+			let telemetryOrigin = 0;
+
+			const mockUiDriver: UiDriver = {
+				launch: vi.fn(async (opts?: { recordVideo?: { dir: string } }) => {
+					if (opts?.recordVideo?.dir) {
+						fs.mkdirSync(opts.recordVideo.dir, { recursive: true });
+						fs.writeFileSync(
+							path.join(opts.recordVideo.dir, "browser.webm"),
+							"webm-data",
+						);
+					}
+				}),
+				close: vi.fn(async () => undefined),
+				getPage: () => ({ video: () => null }) as unknown as Page,
+				execute: vi.fn(async () => {
+					const clickAt = clock - telemetryOrigin + 500;
+					telemetrySamples.push(
+						{
+							timeMs: clickAt,
+							cx: clock < 2500 ? 0.25 : 0.75,
+							cy: 0.4,
+							interactionType: "click",
+							mouseButton: 1,
+						},
+						{
+							timeMs: clickAt + 120,
+							cx: clock < 2500 ? 0.25 : 0.75,
+							cy: 0.4,
+							interactionType: "mouseup",
+							mouseButton: 1,
+						},
+					);
+					clock += 1000;
+				}),
+				resetMousePosition: vi.fn(),
+				startTelemetry: vi.fn((startedAt?: number) => {
+					telemetryOrigin = startedAt ?? clock;
+				}),
+				getRecordingStartedAtMs: () => null,
+				getTelemetrySamples: () => [...telemetrySamples],
+			};
+
+			const project = createBaseProject(projectDir, [
+				{
+					id: "s1",
+					name: "01-short-browser",
+					kind: "stage",
+					requiresAuth: false,
+					narration: {
+						text: "First browser stage narration is much longer than one second.",
+					},
+					steps: [{ type: "ui", action: "click", target: { testId: "first-btn" } }],
+				},
+				{
+					id: "s2",
+					name: "02-cli-middle",
+					kind: "stage",
+					requiresAuth: false,
+					narration: { text: "Middle CLI step." },
+					steps: [{ type: "cli", command: "echo middle" }],
+				},
+				{
+					id: "s3",
+					name: "03-next-browser",
+					kind: "stage",
+					requiresAuth: false,
+					narration: { text: "Final browser click." },
+					steps: [{ type: "ui", action: "click", target: { testId: "second-btn" } }],
+				},
+			]);
+
+			await runDemo(project, {
+				silentLogs: true,
+				deps: {
+					now: () => clock,
+					createUiDriver: () => mockUiDriver,
+					createCliDriver: () => ({
+						execute: vi.fn(async () => {
+							clock += 1500;
+							return { captures: {}, output: "middle", exitCode: 0 };
+						}),
+						getCurrentCwd: () => projectDir,
+						cleanupBackgroundProcesses: vi.fn(),
+					}),
+					createTerminalRecorder: (opts) => new TerminalRecorder(opts),
+					exportCastToMp4: vi.fn(async (castPath, opts) => {
+						const mp4 = opts?.outputPath ?? castPath.replace(/\.cast$/, ".mp4");
+						fs.writeFileSync(mp4, "mp4-data");
+						return mp4;
+					}),
+					getFfmpegBinaryPath: async () => "/usr/bin/ffmpeg",
+					resolveChromiumExecutablePath: async () => "/usr/bin/chromium",
+					sliceVideo: vi.fn(async (params) => {
+						fs.writeFileSync(params.outputPath, "sliced-mp4");
+					}),
+					probeVideoMetadata: vi.fn(async (_ffmpeg, videoPath) => {
+						if (videoPath.includes("terminal-seg-1")) {
+							return {
+								width: 1280,
+								height: 720,
+								duration: 1.5,
+								frameRate: 30,
+								codec: "h264",
+								hasAudio: false,
+							};
+						}
+						return {
+							width: 1280,
+							height: 720,
+							duration: 1.0,
+							frameRate: 30,
+							codec: "h264",
+							hasAudio: false,
+						};
+					}),
+					getKokoroStatus: createReadyKokoroStatus,
+					renderNarration: vi.fn(async (text, opts) => {
+						const outPath =
+							opts?.outputPath ?? path.join(recordingsDir, "narration.wav");
+						fs.mkdirSync(path.dirname(outPath), { recursive: true });
+						fs.writeFileSync(outPath, "wav");
+						const durationMs = text.includes("First browser") ? 3500 : 1000;
+						return {
+							path: outPath,
+							durationMs,
+							format: "wav",
+							spokenText: text,
+							segments: [
+								{
+									text,
+									startMs: 0,
+									endMs: durationMs,
+									rate: 1,
+									semitones: 0,
+								},
+							],
+						};
+					}),
+					getRecordingsDirPath: async () => recordingsDir,
+					buildRecordlyProjectFromDemo: vi.fn(async (input) => {
+						buildInput = input;
+						return {
+							projectId: "p-pad-browser",
+							projectPath: path.join(recordingsDir, "padded.recordly"),
+							videoPath: path.join(recordingsDir, "padded.mp4"),
+							telemetryPath: path.join(recordingsDir, "padded.cursor.json"),
+							projectData: {} as DemoEditorProjectData,
+							totalDurationMs: input.segments.reduce(
+								(sum, seg) => sum + (seg.durationMs ?? 0),
+								0,
+							),
+						};
+					}),
+					saveDemoProject: async (p) => ({ project: p, warnings: [] }),
+				},
+			});
+
+			expect(buildInput).not.toBeNull();
+			const built = buildInput as unknown as BuildDemoProjectInput;
+			// seg-0 raw 1000ms padded to 3500ms; seg-1 stays 1500ms; seg-2 stays 1000ms.
+			expect(built.segments.map((s) => ({ kind: s.kind, durationMs: s.durationMs }))).toEqual(
+				[
+					{ kind: "browser", durationMs: 3500 },
+					{ kind: "terminal", durationMs: 1500 },
+					{ kind: "browser", durationMs: 1000 },
+				],
+			);
+			expect(
+				built.narrations.map((n) => ({ startMs: n.startMs, durationMs: n.durationMs })),
+			).toEqual([
+				{ startMs: 0, durationMs: 3500 },
+				{ startMs: 3500, durationMs: 1000 },
+				{ startMs: 5000, durationMs: 1000 },
+			]);
+
+			const editorProject = buildEditorProjectData({
+				videoPath: "/recordings/.recordly-media/padded.mp4",
+				segments: built.segments,
+				narrations: built.narrations,
+			});
+			expect(editorProject.editor.clipRegions).toEqual([
+				{ id: "segment-browser-0", startMs: 0, endMs: 3500, sourceStartMs: 0, speed: 1 },
+				{
+					id: "segment-terminal-1",
+					startMs: 3500,
+					endMs: 5000,
+					sourceStartMs: 3500,
+					speed: 1,
+				},
+				{
+					id: "segment-browser-2",
+					startMs: 5000,
+					endMs: 6000,
+					sourceStartMs: 5000,
+					speed: 1,
+				},
+			]);
+			expect(editorProject.editor.audioRegions?.map((a) => [a.startMs, a.endMs])).toEqual([
+				[0, 3500],
+				[3500, 4500],
+				[5000, 6000],
+			]);
+			expect(editorProject.editor.autoCaptions?.map((c) => [c.startMs, c.endMs])).toEqual([
+				[0, 3500],
+				[3500, 4500],
+				[5000, 6000],
+			]);
+			// Click in seg-2 shifted by +5000ms (3500ms padded seg-0 + 1500ms seg-1)
+			const mergedTelemetry = mergeSegmentCursorTelemetry(
+				built.segments.map((seg, i) => ({
+					id: seg.id,
+					kind: seg.kind,
+					startMs: i === 0 ? 0 : i === 1 ? 3500 : 5000,
+					durationMs: seg.durationMs ?? 0,
+					cursorSamples: seg.cursorSamples,
+				})),
+			);
+			const seg2Click = mergedTelemetry.find(
+				(pt) => pt.interactionType === "click" && pt.cx === 0.75,
+			);
+			expect(seg2Click?.timeMs).toBe(5500);
+			// Auto-zoom regions fall strictly within each browser clip
+			expect(editorProject.editor.zoomRegions).toHaveLength(2);
+			expect(editorProject.editor.zoomRegions?.[0].endMs).toBeLessThanOrEqual(3500);
+			expect(editorProject.editor.zoomRegions?.[1].startMs).toBeGreaterThanOrEqual(5000);
+		});
+
+		it("splits and pads consecutive UI stages inside one browser block when the first stage narration overflows", async () => {
+			const projectDir = makeTempDir();
+			const recordingsDir = makeTempDir("recordly-recs-");
+			let clock = 1000;
+			let buildInput: BuildDemoProjectInput | null = null;
+			const telemetrySamples: CursorTelemetryPoint[] = [];
+			let telemetryOrigin = 0;
+
+			const mockUiDriver: UiDriver = {
+				launch: vi.fn(async (opts?: { recordVideo?: { dir: string } }) => {
+					if (opts?.recordVideo?.dir) {
+						fs.mkdirSync(opts.recordVideo.dir, { recursive: true });
+						fs.writeFileSync(
+							path.join(opts.recordVideo.dir, "browser.webm"),
+							"webm-data",
+						);
+					}
+				}),
+				close: vi.fn(async () => undefined),
+				getPage: () => ({ video: () => null }) as unknown as Page,
+				execute: vi.fn(async () => {
+					const clickAt = clock - telemetryOrigin + 400;
+					telemetrySamples.push({
+						timeMs: clickAt,
+						cx: clock < 2000 ? 0.2 : 0.8,
+						cy: 0.5,
+						interactionType: "click",
+						mouseButton: 1,
+					});
+					clock += 1000;
+				}),
+				resetMousePosition: vi.fn(),
+				startTelemetry: vi.fn((startedAt?: number) => {
+					telemetryOrigin = startedAt ?? clock;
+				}),
+				getRecordingStartedAtMs: () => null,
+				getTelemetrySamples: () => [...telemetrySamples],
+			};
+
+			const project = createBaseProject(projectDir, [
+				{
+					id: "s1",
+					name: "01-ui-stage-one",
+					kind: "stage",
+					requiresAuth: false,
+					narration: { text: "Stage one needs 3 seconds." },
+					steps: [{ type: "ui", action: "click", target: { testId: "btn-1" } }],
+				},
+				{
+					id: "s2",
+					name: "02-ui-stage-two",
+					kind: "stage",
+					requiresAuth: false,
+					narration: { text: "Stage two starts cleanly after stage one." },
+					steps: [{ type: "ui", action: "click", target: { testId: "btn-2" } }],
+				},
+			]);
+
+			await runDemo(project, {
+				silentLogs: true,
+				deps: {
+					now: () => clock,
+					createUiDriver: () => mockUiDriver,
+					getFfmpegBinaryPath: async () => "/usr/bin/ffmpeg",
+					sliceVideo: vi.fn(async (params) => {
+						fs.writeFileSync(params.outputPath, "sliced-part");
+					}),
+					probeVideoMetadata: vi.fn(async (_ffmpeg, videoPath) => ({
+						width: 1280,
+						height: 720,
+						duration: videoPath.includes("part-") ? 1.0 : 2.0,
+						frameRate: 30,
+						codec: "h264",
+						hasAudio: false,
+					})),
+					getKokoroStatus: createReadyKokoroStatus,
+					renderNarration: vi.fn(async (text, opts) => {
+						const outPath =
+							opts?.outputPath ?? path.join(recordingsDir, "narration.wav");
+						fs.mkdirSync(path.dirname(outPath), { recursive: true });
+						fs.writeFileSync(outPath, "wav");
+						const durationMs = text.includes("Stage one") ? 3000 : 1000;
+						return {
+							path: outPath,
+							durationMs,
+							format: "wav",
+							spokenText: text,
+							segments: [
+								{ text, startMs: 0, endMs: durationMs, rate: 1, semitones: 0 },
+							],
+						};
+					}),
+					getRecordingsDirPath: async () => recordingsDir,
+					buildRecordlyProjectFromDemo: vi.fn(async (input) => {
+						buildInput = input;
+						return {
+							projectId: "p-split-ui",
+							projectPath: path.join(recordingsDir, "split.recordly"),
+							videoPath: path.join(recordingsDir, "split.mp4"),
+							telemetryPath: path.join(recordingsDir, "split.cursor.json"),
+							projectData: {} as DemoEditorProjectData,
+							totalDurationMs: 4000,
+						};
+					}),
+					saveDemoProject: async (p) => ({ project: p, warnings: [] }),
+				},
+			});
+
+			const built = buildInput as unknown as BuildDemoProjectInput;
+			expect(built.segments.map((s) => ({ kind: s.kind, durationMs: s.durationMs }))).toEqual(
+				[
+					{ kind: "browser", durationMs: 3000 },
+					{ kind: "browser", durationMs: 1000 },
+				],
+			);
+			expect(
+				built.narrations.map((n) => ({ startMs: n.startMs, durationMs: n.durationMs })),
+			).toEqual([
+				{ startMs: 0, durationMs: 3000 },
+				{ startMs: 3000, durationMs: 1000 },
+			]);
+
+			const mergedTelemetry = mergeSegmentCursorTelemetry([
+				{
+					id: built.segments[0].id,
+					kind: "browser",
+					startMs: 0,
+					durationMs: 3000,
+					cursorSamples: built.segments[0].cursorSamples,
+				},
+				{
+					id: built.segments[1].id,
+					kind: "browser",
+					startMs: 3000,
+					durationMs: 1000,
+					cursorSamples: built.segments[1].cursorSamples,
+				},
+			]);
+			// Stage 2 click (at local 400ms inside [1000..2000]) shifts to 3000 + 400 = 3400ms
+			const stage2Click = mergedTelemetry.find(
+				(pt) => pt.interactionType === "click" && pt.cx === 0.8,
+			);
+			expect(stage2Click?.timeMs).toBe(3400);
+		});
+
+		it("pads a terminal (CLI) segment shorter than its stage narration without breaking cursor visibility", async () => {
+			const projectDir = makeTempDir();
+			const recordingsDir = makeTempDir("recordly-recs-");
+			let clock = 1000;
+			let buildInput: BuildDemoProjectInput | null = null;
+			const telemetrySamples: CursorTelemetryPoint[] = [];
+			let telemetryOrigin = 0;
+
+			const mockUiDriver: UiDriver = {
+				launch: vi.fn(async (opts?: { recordVideo?: { dir: string } }) => {
+					if (opts?.recordVideo?.dir) {
+						fs.mkdirSync(opts.recordVideo.dir, { recursive: true });
+						fs.writeFileSync(
+							path.join(opts.recordVideo.dir, "browser.webm"),
+							"webm-data",
+						);
+					}
+				}),
+				close: vi.fn(async () => undefined),
+				getPage: () => ({ video: () => null }) as unknown as Page,
+				execute: vi.fn(async () => {
+					const clickAt = clock - telemetryOrigin + 300;
+					telemetrySamples.push(
+						{
+							timeMs: clickAt,
+							cx: clock < 2500 ? 0.3 : 0.7,
+							cy: 0.5,
+							interactionType: "click",
+							mouseButton: 1,
+						},
+						{
+							timeMs: clickAt + 100,
+							cx: clock < 2500 ? 0.3 : 0.7,
+							cy: 0.5,
+							interactionType: "mouseup",
+							mouseButton: 1,
+						},
+					);
+					clock += 1000;
+				}),
+				resetMousePosition: vi.fn(),
+				startTelemetry: vi.fn((startedAt?: number) => {
+					telemetryOrigin = startedAt ?? clock;
+				}),
+				getRecordingStartedAtMs: () => null,
+				getTelemetrySamples: () => [...telemetrySamples],
+			};
+
+			const project = createBaseProject(projectDir, [
+				{
+					id: "s1",
+					name: "01-browser-before",
+					kind: "stage",
+					requiresAuth: false,
+					narration: { text: "Open console." },
+					steps: [{ type: "ui", action: "click", target: { testId: "open-btn" } }],
+				},
+				{
+					id: "s2",
+					name: "02-short-cli",
+					kind: "stage",
+					requiresAuth: false,
+					narration: { text: "This terminal explanation takes four point two seconds." },
+					steps: [{ type: "cli", command: "kubectl get pods" }],
+				},
+				{
+					id: "s3",
+					name: "03-browser-after",
+					kind: "stage",
+					requiresAuth: false,
+					narration: { text: "Verify pods in UI." },
+					steps: [{ type: "ui", action: "click", target: { testId: "pods-tab" } }],
+				},
+			]);
+
+			await runDemo(project, {
+				silentLogs: true,
+				deps: {
+					now: () => clock,
+					createUiDriver: () => mockUiDriver,
+					createCliDriver: () => ({
+						execute: vi.fn(async () => {
+							clock += 1500;
+							return { captures: {}, output: "pod-1 Running", exitCode: 0 };
+						}),
+						getCurrentCwd: () => projectDir,
+						cleanupBackgroundProcesses: vi.fn(),
+					}),
+					createTerminalRecorder: (opts) => new TerminalRecorder(opts),
+					exportCastToMp4: vi.fn(async (castPath, opts) => {
+						const mp4 = opts?.outputPath ?? castPath.replace(/\.cast$/, ".mp4");
+						fs.writeFileSync(mp4, "mp4-data");
+						return mp4;
+					}),
+					getFfmpegBinaryPath: async () => "/usr/bin/ffmpeg",
+					resolveChromiumExecutablePath: async () => "/usr/bin/chromium",
+					sliceVideo: vi.fn(async (params) => {
+						fs.writeFileSync(params.outputPath, "sliced-mp4");
+					}),
+					probeVideoMetadata: vi.fn(async (_ffmpeg, videoPath) => {
+						if (videoPath.includes("terminal-seg-1")) {
+							return {
+								width: 1280,
+								height: 720,
+								duration: 1.5,
+								frameRate: 30,
+								codec: "h264",
+								hasAudio: false,
+							};
+						}
+						return {
+							width: 1280,
+							height: 720,
+							duration: 1.0,
+							frameRate: 30,
+							codec: "h264",
+							hasAudio: false,
+						};
+					}),
+					getKokoroStatus: createReadyKokoroStatus,
+					renderNarration: vi.fn(async (text, opts) => {
+						const outPath =
+							opts?.outputPath ?? path.join(recordingsDir, "narration.wav");
+						fs.mkdirSync(path.dirname(outPath), { recursive: true });
+						fs.writeFileSync(outPath, "wav");
+						const durationMs = text.includes("terminal explanation") ? 4200 : 800;
+						return {
+							path: outPath,
+							durationMs,
+							format: "wav",
+							spokenText: text,
+							segments: [
+								{ text, startMs: 0, endMs: durationMs, rate: 1, semitones: 0 },
+							],
+						};
+					}),
+					getRecordingsDirPath: async () => recordingsDir,
+					buildRecordlyProjectFromDemo: vi.fn(async (input) => {
+						buildInput = input;
+						return {
+							projectId: "p-pad-cli",
+							projectPath: path.join(recordingsDir, "padded-cli.recordly"),
+							videoPath: path.join(recordingsDir, "padded-cli.mp4"),
+							telemetryPath: path.join(recordingsDir, "padded-cli.cursor.json"),
+							projectData: {} as DemoEditorProjectData,
+							totalDurationMs: 6200,
+						};
+					}),
+					saveDemoProject: async (p) => ({ project: p, warnings: [] }),
+				},
+			});
+
+			const built = buildInput as unknown as BuildDemoProjectInput;
+			// Terminal segment (seg-1) raw 1500ms padded to 4200ms; next browser segment (seg-2) starts at 5200ms.
+			expect(built.segments.map((s) => ({ kind: s.kind, durationMs: s.durationMs }))).toEqual(
+				[
+					{ kind: "browser", durationMs: 1000 },
+					{ kind: "terminal", durationMs: 4200 },
+					{ kind: "browser", durationMs: 1000 },
+				],
+			);
+			expect(
+				built.narrations.map((n) => ({ startMs: n.startMs, durationMs: n.durationMs })),
+			).toEqual([
+				{ startMs: 0, durationMs: 800 },
+				{ startMs: 1000, durationMs: 4200 },
+				{ startMs: 5200, durationMs: 800 },
+			]);
+
+			const mergedTelemetry = mergeSegmentCursorTelemetry([
+				{
+					id: built.segments[0].id,
+					kind: "browser",
+					startMs: 0,
+					durationMs: 1000,
+					cursorSamples: built.segments[0].cursorSamples,
+				},
+				{
+					id: built.segments[1].id,
+					kind: "terminal",
+					startMs: 1000,
+					durationMs: 4200,
+				},
+				{
+					id: built.segments[2].id,
+					kind: "browser",
+					startMs: 5200,
+					durationMs: 1000,
+					cursorSamples: built.segments[2].cursorSamples,
+				},
+			]);
+
+			const playbackTelemetry = mergedTelemetry as unknown as EditorCursorTelemetryPoint[];
+			expect(isRecordedCursorVisible(playbackTelemetry, 0)).toBe(true);
+			expect(isRecordedCursorVisible(playbackTelemetry, 999)).toBe(true);
+			// Cursor remains hidden across the entire padded terminal window [1000..5199]
+			expect(isRecordedCursorVisible(playbackTelemetry, 1000)).toBe(false);
+			expect(isRecordedCursorVisible(playbackTelemetry, 3500)).toBe(false);
+			expect(isRecordedCursorVisible(playbackTelemetry, 5199)).toBe(false);
+			// Cursor reappears cleanly when next browser segment begins at 5200ms
+			expect(isRecordedCursorVisible(playbackTelemetry, 5200)).toBe(true);
+
+			const seg2Click = mergedTelemetry.find(
+				(pt) => pt.interactionType === "click" && pt.cx === 0.7,
+			);
+			expect(seg2Click?.timeMs).toBe(5500);
+
+			const editorProject = buildEditorProjectData({
+				videoPath: "/recordings/.recordly-media/padded-cli.mp4",
+				segments: built.segments,
+				narrations: built.narrations,
+			});
+			expect(editorProject.editor.clipRegions).toEqual([
+				{ id: "segment-browser-0", startMs: 0, endMs: 1000, sourceStartMs: 0, speed: 1 },
+				{
+					id: "segment-terminal-1",
+					startMs: 1000,
+					endMs: 5200,
+					sourceStartMs: 1000,
+					speed: 1,
+				},
+				{
+					id: "segment-browser-2",
+					startMs: 5200,
+					endMs: 6200,
+					sourceStartMs: 5200,
+					speed: 1,
+				},
+			]);
+			expect(editorProject.editor.audioRegions?.map((a) => [a.startMs, a.endMs])).toEqual([
+				[0, 800],
+				[1000, 5200],
+				[5200, 6000],
+			]);
+			expect(editorProject.editor.autoCaptions?.map((c) => [c.startMs, c.endMs])).toEqual([
+				[0, 800],
+				[1000, 5200],
+				[5200, 6000],
+			]);
+			// No zoom regions inside the padded terminal segment [1000..5200]
+			for (const zoom of editorProject.editor.zoomRegions ?? []) {
+				const insideFirstBrowser = zoom.startMs >= 0 && zoom.endMs <= 1000;
+				const insideSecondBrowser = zoom.startMs >= 5200 && zoom.endMs <= 6200;
+				expect(insideFirstBrowser || insideSecondBrowser).toBe(true);
+			}
 		});
 	});
 });

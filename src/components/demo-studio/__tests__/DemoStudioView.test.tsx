@@ -13,7 +13,7 @@ import type {
 	DemoStudioProject,
 	DemoStudioStage,
 } from "@/shared/demoStudioTypes";
-import { DemoStudioView } from "../DemoStudioView";
+import { applyPickedTargetToStep, DemoStudioView, startDemoProjectRun } from "../DemoStudioView";
 import {
 	createDefaultUiStep,
 	type DemoRunnerElectronBridge,
@@ -485,6 +485,112 @@ describe("StageTree", () => {
 		expect(onChangeStages).toHaveBeenCalledTimes(1);
 		const updated = onChangeStages.mock.calls[0][0] as DemoStudioStage[];
 		expect(updated[1].requiresAuth).toBe(false);
+	});
+
+	it("triggers onRunStage with the stage name when clicking the per-stage Run button", () => {
+		const stages = makeSampleStages();
+		const onRunStage = vi.fn();
+
+		const tree = renderWithHooks(() =>
+			StageTree({
+				stages,
+				activeStageId: "stage-main",
+				activeStepIndex: 0,
+				onSelectStage: vi.fn(),
+				onSelectStep: vi.fn(),
+				onChangeStages: vi.fn(),
+				onRunStage,
+			}),
+		);
+
+		const buttons = collectElements(tree).filter((el) => el.type === Button);
+		const runAuthBtn = buttons.find((el) => el.props["aria-label"] === "Run stage _auth");
+		const runOpeningBtn = buttons.find(
+			(el) => el.props["aria-label"] === "Run stage 01-opening",
+		);
+		expect(runAuthBtn).toBeDefined();
+		expect(runOpeningBtn).toBeDefined();
+		expect((runOpeningBtn?.props as { disabled?: boolean }).disabled).toBe(false);
+		expect((runOpeningBtn?.props as { title?: string }).title).toContain(
+			"runs _auth preamble first",
+		);
+
+		const stopPropagation = vi.fn();
+		(
+			runOpeningBtn?.props as {
+				onClick?: (event: { stopPropagation: () => void }) => void;
+			}
+		).onClick?.({ stopPropagation });
+		expect(stopPropagation).toHaveBeenCalledTimes(1);
+		expect(onRunStage).toHaveBeenCalledWith("01-opening");
+
+		(
+			runAuthBtn?.props as {
+				onClick?: (event: { stopPropagation: () => void }) => void;
+			}
+		).onClick?.({ stopPropagation });
+		expect(onRunStage).toHaveBeenCalledWith("_auth");
+	});
+
+	it("disables per-stage Run buttons while a run is already in progress or stage has no steps", () => {
+		const stages: DemoStudioStage[] = [
+			...makeSampleStages(),
+			{
+				id: "stage-empty",
+				name: "02-empty",
+				kind: "stage",
+				requiresAuth: false,
+				steps: [],
+			},
+		];
+		const onRunStage = vi.fn();
+
+		const idleTree = renderWithHooks(() =>
+			StageTree({
+				stages,
+				activeStageId: "stage-main",
+				activeStepIndex: 0,
+				isRunning: false,
+				onSelectStage: vi.fn(),
+				onSelectStep: vi.fn(),
+				onChangeStages: vi.fn(),
+				onRunStage,
+			}),
+		);
+		const idleButtons = collectElements(idleTree).filter((el) => el.type === Button);
+		const emptyBtn = idleButtons.find((el) => el.props["aria-label"] === "Run stage 02-empty");
+		expect((emptyBtn?.props as { disabled?: boolean }).disabled).toBe(true);
+
+		const runningTree = renderWithHooks(() =>
+			StageTree({
+				stages,
+				activeStageId: "stage-main",
+				activeStepIndex: 0,
+				isRunning: true,
+				runningStageName: "01-opening",
+				onSelectStage: vi.fn(),
+				onSelectStep: vi.fn(),
+				onChangeStages: vi.fn(),
+				onRunStage,
+			}),
+		);
+		const runningButtons = collectElements(runningTree).filter((el) => el.type === Button);
+		const runningAuthBtn = runningButtons.find(
+			(el) => el.props["aria-label"] === "Run stage _auth",
+		);
+		const runningOpeningBtn = runningButtons.find(
+			(el) => el.props["aria-label"] === "Run stage 01-opening",
+		);
+		expect((runningAuthBtn?.props as { disabled?: boolean }).disabled).toBe(true);
+		expect((runningOpeningBtn?.props as { disabled?: boolean }).disabled).toBe(true);
+		expect((runningOpeningBtn?.props as { "aria-busy"?: boolean })["aria-busy"]).toBe(true);
+
+		(
+			runningOpeningBtn?.props as {
+				onClick?: (event: { stopPropagation: () => void }) => void;
+			}
+		).onClick?.({ stopPropagation: vi.fn() });
+		expect(onRunStage).not.toHaveBeenCalled();
 	});
 });
 
@@ -958,6 +1064,64 @@ describe("DemoStudioView", () => {
 		expect(updatedStages[1].steps).toHaveLength(3);
 		expect(updatedStages[1].steps[2].type).toBe("cli");
 	});
+
+	it("runs a single stage via demoRunnerApi.runProject after saving dirty edits and respects active run lock", async () => {
+		const bridge = createMockBridge();
+		vi.stubGlobal("window", { electronAPI: { demoRunner: bridge } });
+		const project = makeSampleProject();
+		const persistProject = vi.fn(async (next: DemoStudioProject) => next);
+		const setLogsOpen = vi.fn();
+		const progressUpdates: unknown[] = [];
+		const setRunProgress = vi.fn((updater) => {
+			progressUpdates.push(
+				typeof updater === "function"
+					? updater({ runId: "pending", status: "preparing", message: "" })
+					: updater,
+			);
+		});
+		const onError = vi.fn();
+
+		const started = await startDemoProjectRun({
+			activeProject: project,
+			dirty: true,
+			isRunning: false,
+			stageName: "01-opening",
+			persistProject,
+			setLogsOpen,
+			setRunProgress,
+			onError,
+		});
+
+		expect(started).toBe(true);
+		expect(persistProject).toHaveBeenCalledWith(project);
+		expect(setLogsOpen).toHaveBeenCalledWith(true);
+		expect(bridge.runProject).toHaveBeenCalledWith({
+			projectDir: project.projectDir,
+			stageName: "01-opening",
+		});
+		expect(progressUpdates[0]).toMatchObject({
+			runId: "pending",
+			status: "preparing",
+			stageName: "01-opening",
+		});
+		expect(progressUpdates[1]).toMatchObject({
+			runId: "run-1",
+		});
+		expect(onError).not.toHaveBeenCalled();
+
+		const blocked = await startDemoProjectRun({
+			activeProject: project,
+			dirty: false,
+			isRunning: true,
+			stageName: "01-opening",
+			persistProject,
+			setLogsOpen,
+			setRunProgress,
+			onError,
+		});
+		expect(blocked).toBe(false);
+		expect(bridge.runProject).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe("DashboardSidebar integration", () => {
@@ -983,5 +1147,41 @@ describe("DashboardSidebar integration", () => {
 
 		expect(html).toContain("Scripted Demos");
 		expect(html).toContain('aria-current="page"');
+	});
+
+	it("applies picked targets to wait condition.target without mutating targetless steps", () => {
+		const waitStep: DemoStudioStep = {
+			type: "ui",
+			action: "wait",
+			condition: { type: "visible", target: {}, timeout: 5000 },
+		};
+		expect(applyPickedTargetToStep(waitStep, { text: "Harness Pods" })).toEqual({
+			type: "ui",
+			action: "wait",
+			condition: {
+				type: "visible",
+				target: { text: "Harness Pods" },
+				timeout: 5000,
+			},
+		});
+
+		const alreadyTargetedWait: DemoStudioStep = {
+			type: "ui",
+			action: "wait",
+			condition: { type: "visible", target: { testId: "existing" } },
+		};
+		expect(applyPickedTargetToStep(alreadyTargetedWait, { text: "Other" })).toBe(
+			alreadyTargetedWait,
+		);
+
+		const pauseStep: DemoStudioStep = { type: "ui", action: "pause", pause: 1 };
+		expect(applyPickedTargetToStep(pauseStep, { text: "Ignored" })).toBe(pauseStep);
+
+		const clickStep: DemoStudioStep = { type: "ui", action: "click" };
+		expect(applyPickedTargetToStep(clickStep, { role: "button", name: "Save" })).toEqual({
+			type: "ui",
+			action: "click",
+			target: { role: "button", name: "Save" },
+		});
 	});
 });

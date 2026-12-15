@@ -233,7 +233,7 @@ describe("media server path policy", () => {
 		url.searchParams.set(PREVIEW_LOAD_QUERY, "0123456789abcdef");
 		expect((await fetch(url, { method: "HEAD" })).status).toBe(200);
 
-		expect(await inspectMediaPreview(baseUrl, url.href)).toMatchObject({
+		expect(await inspectMediaPreview(baseUrl, url.href, { probeTimeoutMs: 50 })).toMatchObject({
 			requests: [{ status: 200, outcome: "full", completion: "finished" }],
 			file: { status: "timed-out" },
 		});

@@ -10,6 +10,7 @@ vi.mock("electron", () => ({
 }));
 
 import { normalizeCursorTelemetrySamples } from "../../../../../electron/ipc/cursor/telemetry";
+import { normalizeCursorTelemetry } from "../../timeline/zoomSuggestionUtils";
 import type { CursorTelemetryPoint } from "../../types";
 import { projectHoverBoundsToViewport } from "../cursorClickEffects";
 import { getCursorIdleIntervals, getCursorIdleOpacity } from "../cursorIdleVisibility";
@@ -209,6 +210,42 @@ describe("hover overlay support", () => {
 			expect(isRecordedCursorVisible(samples, 0)).toBe(false);
 			expect(isRecordedCursorVisible(samples, 499)).toBe(false);
 			expect(isRecordedCursorVisible(samples, 500)).toBe(true);
+		});
+	});
+
+	describe("normalizeCursorTelemetry", () => {
+		it("preserves hoverEndMs and clamped targetBounds so preview and export render target boxes", () => {
+			const normalized = normalizeCursorTelemetry(
+				[
+					point(1000, {
+						interactionType: "hover",
+						cursorType: "pointer",
+						hoverEndMs: 3200,
+						targetBounds: { cx: 0.25, cy: 0.5, width: 0.12, height: 0.06 },
+					}),
+					point(4000, {
+						interactionType: "hover",
+						hoverEndMs: 9000,
+						targetBounds: { cx: -0.5, cy: 1.5, width: 0.2, height: 2 },
+					}),
+				],
+				5000,
+			);
+
+			expect(normalized[0].hoverEndMs).toBe(3200);
+			expect(normalized[0].targetBounds).toEqual({
+				cx: 0.25,
+				cy: 0.5,
+				width: 0.12,
+				height: 0.06,
+			});
+			expect(normalized[1].hoverEndMs).toBe(5000);
+			expect(normalized[1].targetBounds).toEqual({
+				cx: 0,
+				cy: 1,
+				width: 0.2,
+				height: 1,
+			});
 		});
 	});
 });

@@ -75,6 +75,26 @@ function normalizeTelemetrySample(
 	sample: CursorTelemetryPoint,
 	totalMs: number,
 ): CursorTelemetryPoint {
+	const rawBounds = sample.targetBounds;
+	const targetBounds =
+		rawBounds &&
+		typeof rawBounds === "object" &&
+		typeof rawBounds.cx === "number" &&
+		Number.isFinite(rawBounds.cx) &&
+		typeof rawBounds.cy === "number" &&
+		Number.isFinite(rawBounds.cy) &&
+		typeof rawBounds.width === "number" &&
+		Number.isFinite(rawBounds.width) &&
+		typeof rawBounds.height === "number" &&
+		Number.isFinite(rawBounds.height)
+			? {
+					cx: Math.max(0, Math.min(rawBounds.cx, 1)),
+					cy: Math.max(0, Math.min(rawBounds.cy, 1)),
+					width: Math.max(0, Math.min(rawBounds.width, 1)),
+					height: Math.max(0, Math.min(rawBounds.height, 1)),
+				}
+			: undefined;
+
 	return {
 		timeMs: Math.max(0, Math.min(sample.timeMs, totalMs)),
 		cx: Math.max(0, Math.min(sample.cx, 1)),
@@ -85,6 +105,12 @@ function normalizeTelemetrySample(
 		...(typeof sample.cursorVisible === "boolean"
 			? { cursorVisible: sample.cursorVisible }
 			: {}),
+		...(typeof sample.hoverEndMs === "number" &&
+		Number.isFinite(sample.hoverEndMs) &&
+		sample.hoverEndMs >= 0
+			? { hoverEndMs: Math.min(sample.hoverEndMs, totalMs) }
+			: {}),
+		...(targetBounds ? { targetBounds } : {}),
 	};
 }
 

@@ -24,6 +24,20 @@ const mediaCapabilitySecret = randomBytes(32);
 const previewRequests = new Map<string, PreviewHttpRequest[]>();
 const MAX_PREVIEW_LOADS = 48;
 const MAX_PREVIEW_REQUESTS = 8;
+// Accommodate a cold ffprobe binary verification check (up to 5000ms) plus the file probe itself.
+const DEFAULT_PREVIEW_PROBE_TIMEOUT_MS = 6_000;
+const MIN_PREVIEW_PROBE_TIMEOUT_MS = 10;
+const MAX_PREVIEW_PROBE_TIMEOUT_MS = 30_000;
+
+function resolveProbeTimeoutMs(probeTimeoutMs?: number): number {
+	if (typeof probeTimeoutMs !== "number" || !Number.isFinite(probeTimeoutMs)) {
+		return DEFAULT_PREVIEW_PROBE_TIMEOUT_MS;
+	}
+	return Math.min(
+		MAX_PREVIEW_PROBE_TIMEOUT_MS,
+		Math.max(MIN_PREVIEW_PROBE_TIMEOUT_MS, Math.round(probeTimeoutMs)),
+	);
+}
 
 function mediaCapability(filePath: string): string {
 	return createHmac("sha256", mediaCapabilitySecret).update(filePath).digest("hex");
@@ -266,6 +280,7 @@ async function inspectPreviewFile(
 export async function inspectMediaPreview(
 	baseUrl: string | null,
 	previewUrl: unknown,
+	options?: { probeTimeoutMs?: number },
 ): Promise<PreviewSourceDiagnostics | null> {
 	if (typeof previewUrl !== "string" || previewUrl.length > 65_536) return null;
 	const url = URL.parse(previewUrl);
@@ -291,6 +306,7 @@ export async function inspectMediaPreview(
 		requestKey = `${capability}:${loadId}`;
 	}
 
+	const probeTimeoutMs = resolveProbeTimeoutMs(options?.probeTimeoutMs);
 	// Return the HTTP trace even if a drive or the media inspector stalls.
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -301,7 +317,7 @@ export async function inspectMediaPreview(
 				timer = setTimeout(() => {
 					controller.abort();
 					resolve({ status: "timed-out" });
-				}, 1200);
+				}, probeTimeoutMs);
 			}),
 		]);
 		const requests = requestKey ? (previewRequests.get(requestKey) ?? []) : [];

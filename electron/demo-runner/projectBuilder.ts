@@ -85,6 +85,8 @@ export interface DemoProjectNarrationInput {
 	audioPath: string;
 	text?: string;
 	segmentTimings?: DemoNarrationSegmentTiming[];
+	/** Optional owning segment id so FFmpeg frame-rounding shifts keep narration aligned. */
+	segmentId?: string;
 }
 
 export interface BuildDemoProjectOptions {
@@ -687,31 +689,105 @@ async function runFfmpeg(ffmpegPath: string, args: string[], signal?: AbortSigna
 	);
 }
 
-function buildNormalizeFilterArgs(
+export function resolveSegmentTargetDurationSec(
+	metaDurationSec: number,
+	requestedDurationMs?: number,
+	fps = DEFAULT_FPS,
+): number {
+	const safeMetaSec =
+		Number.isFinite(metaDurationSec) && metaDurationSec > 0 ? metaDurationSec : 0.05;
+	if (
+		typeof requestedDurationMs !== "number" ||
+		!Number.isFinite(requestedDurationMs) ||
+		requestedDurationMs <= 0
+	) {
+		return safeMetaSec;
+	}
+	const requestedSec = requestedDurationMs / 1000;
+	if (requestedSec <= safeMetaSec + 0.01) {
+		return safeMetaSec;
+	}
+	const safeFps = Number.isFinite(fps) && fps > 0 ? fps : DEFAULT_FPS;
+	// Round up to a whole frame boundary so the padded video never falls a fraction of a frame short of narration end.
+	return Math.ceil(requestedSec * safeFps - 1e-6) / safeFps;
+}
+
+export function buildNormalizeFilterArgs(
 	inputPath: string,
 	meta: NativeVideoMetadataProbe,
 	format: { width: number; height: number; fps: number },
-): { inputArgs: string[]; filterComplex: string } {
+	requestedDurationMs?: number,
+): { inputArgs: string[]; filterComplex: string; outputDurationSec: number } {
 	const inputArgs = ["-i", inputPath];
+	const outputDurationSec = resolveSegmentTargetDurationSec(
+		meta.duration,
+		requestedDurationMs,
+		format.fps,
+	);
+	const padSec = Math.max(0, outputDurationSec - meta.duration);
+	const tpadFilter =
+		padSec > 0.01 ? `,tpad=stop_mode=clone:stop_duration=${(padSec + 0.25).toFixed(3)}` : "";
+
 	const filters: string[] = [
-		`[0:v:0]setpts=PTS-STARTPTS,scale=${format.width}:${format.height}:force_original_aspect_ratio=decrease,pad=${format.width}:${format.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${format.fps},format=yuv420p[v]`,
+		`[0:v:0]setpts=PTS-STARTPTS,scale=${format.width}:${format.height}:force_original_aspect_ratio=decrease,pad=${format.width}:${format.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${format.fps}${tpadFilter},format=yuv420p[v]`,
 	];
 
+	const durationStr = outputDurationSec.toFixed(3);
 	if (meta.hasAudio) {
 		filters.push(
-			`[0:a:0]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,asetpts=PTS-STARTPTS,apad,atrim=duration=${meta.duration}[a]`,
+			`[0:a:0]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,asetpts=PTS-STARTPTS,apad,atrim=duration=${durationStr}[a]`,
 		);
 	} else {
 		inputArgs.push("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo");
 		filters.push(
-			`[1:a:0]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,asetpts=PTS-STARTPTS,apad,atrim=duration=${meta.duration}[a]`,
+			`[1:a:0]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,asetpts=PTS-STARTPTS,apad,atrim=duration=${durationStr}[a]`,
 		);
 	}
 
 	return {
 		inputArgs,
 		filterComplex: filters.join(";"),
+		outputDurationSec,
 	};
+}
+
+/**
+ * Re-anchors narrations that carry `segmentId` onto the actual FFmpeg-normalized segment
+ * start offsets so frame-rounding never introduces audio/caption/clip drift.
+ */
+export function alignNarrationsToNormalizedSegments(
+	narrations: DemoProjectNarrationInput[],
+	plannedSegments: DemoProjectSegmentInput[],
+	normalizedSegments: Array<{
+		segment: DemoProjectSegmentInput;
+		startMs: number;
+		durationMs: number;
+	}>,
+): DemoProjectNarrationInput[] {
+	if (narrations.length === 0) {
+		return narrations;
+	}
+	const plannedById = new Map(
+		resolveSegmentLayouts(plannedSegments).map((layout) => [layout.segment.id, layout]),
+	);
+	const actualById = new Map(normalizedSegments.map((item) => [item.segment.id, item]));
+
+	return narrations.map((narration) => {
+		if (!narration.segmentId) {
+			return narration;
+		}
+		const planned = plannedById.get(narration.segmentId);
+		const actual = actualById.get(narration.segmentId);
+		if (!planned || !actual) {
+			return narration;
+		}
+		const offsetInSegment = Math.max(0, Math.round(narration.startMs - planned.startMs));
+		const alignedStartMs =
+			actual.startMs + Math.min(offsetInSegment, Math.max(0, actual.durationMs));
+		return alignedStartMs === narration.startMs
+			? narration
+			: { ...narration, startMs: alignedStartMs };
+	});
 }
 
 async function readSegmentCursorSamples(
@@ -811,7 +887,12 @@ export async function buildRecordlyProjectFromDemo(
 
 		if (probedSegments.length === 1) {
 			const only = probedSegments[0];
+			const needsPad =
+				typeof only.segment.durationMs === "number" &&
+				Number.isFinite(only.segment.durationMs) &&
+				only.segment.durationMs / 1000 > only.meta.duration + 0.01;
 			const canCopySequenceSource =
+				!needsPad &&
 				isLibrarySequenceSource(only.segment.videoPath) &&
 				only.meta.width === targetFormat.width &&
 				only.meta.height === targetFormat.height &&
@@ -837,10 +918,11 @@ export async function buildRecordlyProjectFromDemo(
 					signal,
 				);
 			} else {
-				const { inputArgs, filterComplex } = buildNormalizeFilterArgs(
+				const { inputArgs, filterComplex, outputDurationSec } = buildNormalizeFilterArgs(
 					only.segment.videoPath,
 					only.meta,
 					targetFormat,
+					only.segment.durationMs,
 				);
 				await runFfmpeg(
 					ffmpegPath,
@@ -867,7 +949,7 @@ export async function buildRecordlyProjectFromDemo(
 						"-movflags",
 						"+faststart",
 						"-t",
-						String(only.meta.duration),
+						outputDurationSec.toFixed(3),
 						outputVideoPath,
 					],
 					signal,
@@ -892,10 +974,11 @@ export async function buildRecordlyProjectFromDemo(
 
 			for (const [index, entry] of probedSegments.entries()) {
 				const intermediatePath = path.join(workDir, `seg-${index}.mkv`);
-				const { inputArgs, filterComplex } = buildNormalizeFilterArgs(
+				const { inputArgs, filterComplex, outputDurationSec } = buildNormalizeFilterArgs(
 					entry.segment.videoPath,
 					entry.meta,
 					targetFormat,
+					entry.segment.durationMs,
 				);
 				await runFfmpeg(
 					ffmpegPath,
@@ -918,7 +1001,7 @@ export async function buildRecordlyProjectFromDemo(
 						"-c:a",
 						"pcm_s16le",
 						"-t",
-						String(entry.meta.duration),
+						outputDurationSec.toFixed(3),
 						intermediatePath,
 					],
 					signal,
@@ -992,12 +1075,18 @@ export async function buildRecordlyProjectFromDemo(
 
 		await writeCursorTelemetry(outputVideoPath, mergedCursorSamples);
 
+		const alignedNarrations = alignNarrationsToNormalizedSegments(
+			input.narrations,
+			input.segments,
+			normalizedSegments,
+		);
+
 		const projectId = randomUUID();
 		const projectData = buildEditorProjectData({
 			projectId,
 			videoPath: outputVideoPath,
 			segments: normalizedSegments.map((item) => item.segment),
-			narrations: input.narrations,
+			narrations: alignedNarrations,
 			options: {
 				...input.options,
 				width: targetFormat.width,

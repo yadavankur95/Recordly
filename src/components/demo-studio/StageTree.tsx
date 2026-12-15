@@ -19,6 +19,7 @@ import {
 	Keyboard,
 	MicrophoneIcon,
 	Pen,
+	Play,
 	Plus,
 	TimerIcon,
 	Trash,
@@ -41,6 +42,9 @@ export interface StageTreeProps {
 	onSelectStage: (stageId: string) => void;
 	onSelectStep: (stageId: string, stepIndex: number) => void;
 	onChangeStages: (stages: DemoStudioStage[]) => void;
+	onRunStage?: (stageName: string) => void;
+	isRunning?: boolean;
+	runningStageName?: string | null;
 }
 
 interface DraggableStepItemProps {
@@ -225,6 +229,9 @@ export function StageTree({
 	onSelectStage,
 	onSelectStep,
 	onChangeStages,
+	onRunStage,
+	isRunning = false,
+	runningStageName = null,
 }: StageTreeProps) {
 	const [renamingStageId, setRenamingStageId] = useState<string | null>(null);
 	const [renameDraft, setRenameDraft] = useState("");
@@ -388,6 +395,19 @@ export function StageTree({
 							const isAuth = stage.kind === "auth" || stage.name === "_auth";
 							const isActiveStage = stage.id === activeStageId;
 							const isRenaming = renamingStageId === stage.id;
+							const isStageRunning = Boolean(
+								isRunning && runningStageName === stage.name,
+							);
+							const runDisabled = Boolean(isRunning || stage.steps.length === 0);
+							const runTitle = isRunning
+								? "A demo run is already in progress"
+								: stage.steps.length === 0
+									? "Add at least one step to run this stage"
+									: isAuth
+										? `Run stage ${stage.name} (auth preamble)`
+										: stage.requiresAuth
+											? `Run stage ${stage.name} (runs _auth preamble first)`
+											: `Run stage ${stage.name}`;
 
 							return (
 								<div
@@ -500,6 +520,29 @@ export function StageTree({
 
 										{!isRenaming && (
 											<div className="flex shrink-0 items-center gap-0.5">
+												{onRunStage && (
+													<Button
+														variant="ghost"
+														size="icon"
+														className={cn(
+															"size-6 min-w-6",
+															isStageRunning
+																? "animate-pulse text-primary"
+																: "text-emerald-500 hover:text-emerald-400",
+														)}
+														aria-label={`Run stage ${stage.name}`}
+														aria-busy={isStageRunning || undefined}
+														title={runTitle}
+														disabled={runDisabled}
+														onClick={(event) => {
+															event?.stopPropagation?.();
+															if (runDisabled) return;
+															onRunStage(stage.name);
+														}}
+													>
+														<Play className="size-3" />
+													</Button>
+												)}
 												{!isAuth && (
 													<Button
 														variant="ghost"

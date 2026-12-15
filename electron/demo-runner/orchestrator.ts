@@ -176,14 +176,40 @@ interface ExecutionPlan {
 	demoProject?: DemoProject;
 }
 
+interface StageSpan {
+	stageIndex: number;
+	startOffsetMs: number;
+	endOffsetMs: number;
+}
+
 interface PendingNarration {
 	id: string;
 	kind: "stage" | "step";
 	blockIndex: number;
+	stageIndex: number;
 	relativeOffsetMs: number;
 	text: string;
 	voice?: string;
 	speed?: number;
+}
+
+interface SynthesizedNarration {
+	pending: PendingNarration;
+	rendered: NarrationAudioResult;
+}
+
+interface RawBlockMedia {
+	block: SegmentBlock;
+	rawVideoPath: string;
+	rawDurationMs: number;
+	rawCursorSamples?: DemoProjectCursorTelemetryPoint[];
+	stageSpans: StageSpan[];
+}
+
+interface BlockSubRange {
+	startOffsetMs: number;
+	endOffsetMs: number;
+	narrations: SynthesizedNarration[];
 }
 
 function createAbortError(message = "Demo run was canceled."): Error {
@@ -527,23 +553,68 @@ async function captureFailureScreenshot(
 	}
 }
 
-function resolveNarrationsOnTimeline(
-	pending: PendingNarration[],
-	segmentStartMsByBlock: Map<number, number>,
-	segmentDurationMsByBlock: Map<number, number>,
-): Array<PendingNarration & { startMs: number }> {
-	return pending.map((item) => {
-		const blockStart = segmentStartMsByBlock.get(item.blockIndex) ?? 0;
-		const blockDuration = segmentDurationMsByBlock.get(item.blockIndex);
-		const clampedOffset =
-			blockDuration !== undefined && blockDuration > 0
-				? Math.min(Math.max(0, Math.round(item.relativeOffsetMs)), blockDuration)
-				: Math.max(0, Math.round(item.relativeOffsetMs));
-		return {
-			...item,
-			startMs: blockStart + clampedOffset,
-		};
+function computeBlockSubRanges(
+	stageSpans: StageSpan[],
+	rawDurationMs: number,
+	blockNarrations: SynthesizedNarration[],
+): BlockSubRange[] {
+	if (stageSpans.length <= 1 || blockNarrations.length === 0) {
+		return [
+			{
+				startOffsetMs: 0,
+				endOffsetMs: rawDurationMs,
+				narrations: blockNarrations,
+			},
+		];
+	}
+
+	const narrationsByStage = new Map<number, SynthesizedNarration[]>();
+	for (const item of blockNarrations) {
+		const list = narrationsByStage.get(item.pending.stageIndex) ?? [];
+		list.push(item);
+		narrationsByStage.set(item.pending.stageIndex, list);
+	}
+
+	const ranges: BlockSubRange[] = [];
+	let currentStartOffsetMs = 0;
+	let currentNarrations: SynthesizedNarration[] = [];
+
+	for (let i = 0; i < stageSpans.length; i++) {
+		const span = stageSpans[i];
+		const isLast = i === stageSpans.length - 1;
+		const spanEndMs = isLast ? Math.max(span.endOffsetMs, rawDurationMs) : span.endOffsetMs;
+		const stageItems = narrationsByStage.get(span.stageIndex) ?? [];
+		currentNarrations.push(...stageItems);
+
+		if (!isLast) {
+			const maxEndInGroupMs = currentNarrations.reduce(
+				(max, item) =>
+					Math.max(
+						max,
+						Math.max(0, Math.round(item.pending.relativeOffsetMs)) +
+							item.rendered.durationMs,
+					),
+				0,
+			);
+			if (maxEndInGroupMs > spanEndMs) {
+				ranges.push({
+					startOffsetMs: currentStartOffsetMs,
+					endOffsetMs: spanEndMs,
+					narrations: currentNarrations,
+				});
+				currentStartOffsetMs = spanEndMs;
+				currentNarrations = [];
+			}
+		}
+	}
+
+	ranges.push({
+		startOffsetMs: currentStartOffsetMs,
+		endOffsetMs: Math.max(currentStartOffsetMs, rawDurationMs),
+		narrations: currentNarrations,
 	});
+
+	return ranges;
 }
 
 export async function runDemo(
@@ -727,6 +798,7 @@ export async function runDemo(
 		};
 
 		const pendingNarrations: PendingNarration[] = [];
+		const stageSpansByBlock = new Map<number, StageSpan[]>();
 
 		for (const block of blocks) {
 			throwIfAborted(signal);
@@ -739,6 +811,7 @@ export async function runDemo(
 				);
 
 				let inHoverPauseChain = false;
+				const stageSpans: StageSpan[] = [];
 
 				for (const entry of block.steps) {
 					throwIfAborted(signal);
@@ -751,6 +824,27 @@ export async function runDemo(
 					});
 
 					const stepStartMs = now();
+					const stepRelOffsetMs = Math.max(
+						0,
+						Math.round(
+							stepStartMs - runtime.browserRecordingOriginMs - block.startOffsetMs,
+						),
+					);
+					const prevSpan = stageSpans[stageSpans.length - 1];
+					if (!prevSpan || prevSpan.stageIndex !== entry.stageIndex) {
+						if (prevSpan) {
+							prevSpan.endOffsetMs = Math.max(
+								prevSpan.startOffsetMs,
+								stepRelOffsetMs,
+							);
+						}
+						stageSpans.push({
+							stageIndex: entry.stageIndex,
+							startOffsetMs: stepRelOffsetMs,
+							endOffsetMs: stepRelOffsetMs,
+						});
+					}
+
 					const mergedCtx = runtimeContext.mergeWith(variableContext);
 
 					if (entry.isStageStart && entry.stageNarration?.text.trim()) {
@@ -758,14 +852,8 @@ export async function runDemo(
 							id: `narration-stage-${entry.stageIndex}-${randomUUID().slice(0, 8)}`,
 							kind: "stage",
 							blockIndex: block.index,
-							relativeOffsetMs: Math.max(
-								0,
-								Math.round(
-									stepStartMs -
-										runtime.browserRecordingOriginMs -
-										block.startOffsetMs,
-								),
-							),
+							stageIndex: entry.stageIndex,
+							relativeOffsetMs: stepRelOffsetMs,
 							text: substituteDeep(entry.stageNarration.text, mergedCtx),
 							voice: entry.stageNarration.voice,
 							speed: entry.stageNarration.speed,
@@ -780,14 +868,8 @@ export async function runDemo(
 							id: `narration-step-${entry.globalIndex}-${randomUUID().slice(0, 8)}`,
 							kind: "step",
 							blockIndex: block.index,
-							relativeOffsetMs: Math.max(
-								0,
-								Math.round(
-									stepStartMs -
-										runtime.browserRecordingOriginMs -
-										block.startOffsetMs,
-								),
-							),
+							stageIndex: entry.stageIndex,
+							relativeOffsetMs: stepRelOffsetMs,
 							text: stepNarration.text,
 							voice: stepNarration.voice,
 							speed: stepNarration.speed,
@@ -810,6 +892,7 @@ export async function runDemo(
 							id: `narration-step-${entry.globalIndex}-${randomUUID().slice(0, 8)}`,
 							kind: "step",
 							blockIndex: block.index,
+							stageIndex: entry.stageIndex,
 							relativeOffsetMs: Math.max(
 								0,
 								Math.round(
@@ -843,6 +926,14 @@ export async function runDemo(
 					block.startOffsetMs,
 					Math.round(now() - runtime.browserRecordingOriginMs),
 				);
+				if (stageSpans.length > 0) {
+					const lastSpan = stageSpans[stageSpans.length - 1];
+					lastSpan.endOffsetMs = Math.max(
+						lastSpan.startOffsetMs,
+						block.endOffsetMs - block.startOffsetMs,
+					);
+				}
+				stageSpansByBlock.set(block.index, stageSpans);
 
 				if (block.index === lastUiBlockIndex) {
 					await closeUiDriverIfOpen();
@@ -869,6 +960,7 @@ export async function runDemo(
 				await recorder.start();
 				const cliBlockStartMs = now();
 				block.startOffsetMs = 0;
+				const stageSpans: StageSpan[] = [];
 
 				try {
 					for (const entry of block.steps) {
@@ -882,6 +974,25 @@ export async function runDemo(
 						});
 
 						const stepStartMs = now();
+						const stepRelOffsetMs = Math.max(
+							0,
+							Math.round(stepStartMs - cliBlockStartMs),
+						);
+						const prevSpan = stageSpans[stageSpans.length - 1];
+						if (!prevSpan || prevSpan.stageIndex !== entry.stageIndex) {
+							if (prevSpan) {
+								prevSpan.endOffsetMs = Math.max(
+									prevSpan.startOffsetMs,
+									stepRelOffsetMs,
+								);
+							}
+							stageSpans.push({
+								stageIndex: entry.stageIndex,
+								startOffsetMs: stepRelOffsetMs,
+								endOffsetMs: stepRelOffsetMs,
+							});
+						}
+
 						const mergedCtx = runtimeContext.mergeWith(variableContext);
 
 						if (entry.isStageStart && entry.stageNarration?.text.trim()) {
@@ -889,10 +1000,8 @@ export async function runDemo(
 								id: `narration-stage-${entry.stageIndex}-${randomUUID().slice(0, 8)}`,
 								kind: "stage",
 								blockIndex: block.index,
-								relativeOffsetMs: Math.max(
-									0,
-									Math.round(stepStartMs - cliBlockStartMs),
-								),
+								stageIndex: entry.stageIndex,
+								relativeOffsetMs: stepRelOffsetMs,
 								text: substituteDeep(entry.stageNarration.text, mergedCtx),
 								voice: entry.stageNarration.voice,
 								speed: entry.stageNarration.speed,
@@ -911,10 +1020,8 @@ export async function runDemo(
 								id: `narration-step-${entry.globalIndex}-${randomUUID().slice(0, 8)}`,
 								kind: "step",
 								blockIndex: block.index,
-								relativeOffsetMs: Math.max(
-									0,
-									Math.round(stepStartMs - cliBlockStartMs),
-								),
+								stageIndex: entry.stageIndex,
+								relativeOffsetMs: stepRelOffsetMs,
 								text: stepNarration.text,
 								voice: stepNarration.voice,
 								speed: stepNarration.speed,
@@ -945,6 +1052,7 @@ export async function runDemo(
 								id: `narration-step-${entry.globalIndex}-${randomUUID().slice(0, 8)}`,
 								kind: "step",
 								blockIndex: block.index,
+								stageIndex: entry.stageIndex,
 								relativeOffsetMs: Math.max(
 									0,
 									Math.round(actionEndMs - cliBlockStartMs),
@@ -966,6 +1074,11 @@ export async function runDemo(
 				}
 
 				block.endOffsetMs = Math.max(0, Math.round(now() - cliBlockStartMs));
+				if (stageSpans.length > 0) {
+					const lastSpan = stageSpans[stageSpans.length - 1];
+					lastSpan.endOffsetMs = Math.max(lastSpan.startOffsetMs, block.endOffsetMs);
+				}
+				stageSpansByBlock.set(block.index, stageSpans);
 				await recorder.finalize();
 			}
 		}
@@ -1019,13 +1132,11 @@ export async function runDemo(
 		const probeMeta = deps.probeVideoMetadata ?? probeNativeVideoMetadata;
 		const sliceVideoFn = deps.sliceVideo ?? defaultSliceVideo;
 
-		const segments: DemoProjectSegmentInput[] = [];
-		const segmentStartMsByBlock = new Map<number, number>();
-		const segmentDurationMsByBlock = new Map<number, number>();
-		let stitchedCursorMs = 0;
+		const rawBlocks: RawBlockMedia[] = [];
 
 		for (const block of blocks) {
 			throwIfAborted(signal);
+			const stageSpans = stageSpansByBlock.get(block.index) ?? [];
 			if (block.kind === "ui") {
 				if (!runtime.browserWebmPath) {
 					throw new Error("Browser recording file (browser.webm) was not produced.");
@@ -1061,16 +1172,12 @@ export async function runDemo(
 						1,
 				);
 
-				segmentStartMsByBlock.set(block.index, stitchedCursorMs);
-				segmentDurationMsByBlock.set(block.index, durationMs);
-				stitchedCursorMs += durationMs;
-
-				segments.push({
-					id: `segment-browser-${block.index}`,
-					kind: "browser",
-					videoPath: segmentVideoPath,
-					durationMs,
-					cursorSamples: blockCursorSamples,
+				rawBlocks.push({
+					block,
+					rawVideoPath: segmentVideoPath,
+					rawDurationMs: durationMs,
+					rawCursorSamples: blockCursorSamples,
+					stageSpans,
 				});
 			} else {
 				const meta = await probeMeta(ffmpegPath, block.mp4Path, signal);
@@ -1079,22 +1186,18 @@ export async function runDemo(
 					Math.round(meta.duration * 1000) || block.endOffsetMs || 1,
 				);
 
-				segmentStartMsByBlock.set(block.index, stitchedCursorMs);
-				segmentDurationMsByBlock.set(block.index, durationMs);
-				stitchedCursorMs += durationMs;
-
-				segments.push({
-					id: `segment-terminal-${block.index}`,
-					kind: "terminal",
-					videoPath: block.mp4Path,
-					durationMs,
+				rawBlocks.push({
+					block,
+					rawVideoPath: block.mp4Path,
+					rawDurationMs: durationMs,
+					stageSpans,
 				});
 			}
 		}
 
 		throwIfAborted(signal);
 
-		const narrations: DemoProjectNarrationInput[] = [];
+		const synthesizedByBlock = new Map<number, SynthesizedNarration[]>();
 		if (pendingNarrations.length > 0) {
 			const kokoroStatusFn = deps.getKokoroStatus ?? getKokoroStatus;
 			const kokoroStatus = kokoroStatusFn();
@@ -1116,15 +1219,10 @@ export async function runDemo(
 				await fs.mkdir(narrationDir, { recursive: true });
 
 				const synthesize = deps.renderNarration ?? renderNarration;
-				const timelineNarrations = resolveNarrationsOnTimeline(
-					pendingNarrations,
-					segmentStartMsByBlock,
-					segmentDurationMsByBlock,
-				);
 
-				for (let index = 0; index < timelineNarrations.length; index++) {
+				for (let index = 0; index < pendingNarrations.length; index++) {
 					throwIfAborted(signal);
-					const item = timelineNarrations[index];
+					const item = pendingNarrations[index];
 					const audioPath = path.join(narrationDir, `narration-${index + 1}.wav`);
 					const rendered = await synthesize(item.text, {
 						voice: item.voice,
@@ -1132,18 +1230,159 @@ export async function runDemo(
 						outputPath: audioPath,
 					});
 					createdNarrationFiles.push(rendered.path);
+					const blockList = synthesizedByBlock.get(item.blockIndex) ?? [];
+					blockList.push({ pending: item, rendered });
+					synthesizedByBlock.set(item.blockIndex, blockList);
+				}
+			}
+		}
+
+		throwIfAborted(signal);
+
+		const segments: DemoProjectSegmentInput[] = [];
+		const narrations: DemoProjectNarrationInput[] = [];
+		let timelineCursorMs = 0;
+
+		for (const rawBlock of rawBlocks) {
+			throwIfAborted(signal);
+			const blockNarrations = synthesizedByBlock.get(rawBlock.block.index) ?? [];
+			const subRanges = computeBlockSubRanges(
+				rawBlock.stageSpans,
+				rawBlock.rawDurationMs,
+				blockNarrations,
+			);
+
+			if (subRanges.length === 1) {
+				const group = subRanges[0];
+				const maxNarrationEndMs = group.narrations.reduce(
+					(max, item) =>
+						Math.max(
+							max,
+							Math.max(0, Math.round(item.pending.relativeOffsetMs)) +
+								item.rendered.durationMs,
+						),
+					0,
+				);
+				const paddedDurationMs = Math.max(rawBlock.rawDurationMs, maxNarrationEndMs);
+				const segmentKind = rawBlock.block.kind === "ui" ? "browser" : "terminal";
+				const segmentId = `segment-${segmentKind}-${rawBlock.block.index}`;
+
+				segments.push({
+					id: segmentId,
+					kind: segmentKind,
+					videoPath: rawBlock.rawVideoPath,
+					durationMs: paddedDurationMs,
+					...(rawBlock.rawCursorSamples
+						? { cursorSamples: rawBlock.rawCursorSamples }
+						: {}),
+				});
+
+				for (const item of group.narrations) {
+					const clampedOffset = Math.min(
+						Math.max(0, Math.round(item.pending.relativeOffsetMs)),
+						paddedDurationMs,
+					);
 					narrations.push({
-						id: item.id,
-						startMs: item.startMs,
-						durationMs: rendered.durationMs,
-						audioPath: rendered.path,
-						text: rendered.spokenText,
-						segmentTimings: rendered.segments.map((seg) => ({
+						id: item.pending.id,
+						startMs: timelineCursorMs + clampedOffset,
+						durationMs: item.rendered.durationMs,
+						audioPath: item.rendered.path,
+						text: item.rendered.spokenText,
+						segmentId,
+						segmentTimings: item.rendered.segments.map((seg) => ({
 							text: seg.text,
 							startMs: seg.startMs,
 							endMs: seg.endMs,
 						})),
 					});
+				}
+
+				timelineCursorMs += paddedDurationMs;
+			} else {
+				const segmentKind = rawBlock.block.kind === "ui" ? "browser" : "terminal";
+				const sourceVideoPath =
+					rawBlock.block.kind === "ui"
+						? (runtime.browserWebmPath as string)
+						: rawBlock.rawVideoPath;
+
+				for (let subIndex = 0; subIndex < subRanges.length; subIndex++) {
+					throwIfAborted(signal);
+					const sub = subRanges[subIndex];
+					const sourceStartMs =
+						(rawBlock.block.kind === "ui" ? rawBlock.block.startOffsetMs : 0) +
+						sub.startOffsetMs;
+					const sliceDurationMs = Math.max(50, sub.endOffsetMs - sub.startOffsetMs);
+					const partPath = path.join(
+						workDir,
+						`${segmentKind}-seg-${rawBlock.block.index}-part-${subIndex}.mp4`,
+					);
+					await sliceVideoFn({
+						ffmpegPath,
+						inputPath: sourceVideoPath,
+						outputPath: partPath,
+						startMs: sourceStartMs,
+						durationMs: sliceDurationMs,
+						signal,
+					});
+
+					const partMeta = await probeMeta(ffmpegPath, partPath, signal);
+					const rawPartDurationMs = Math.max(
+						1,
+						Math.round(partMeta.duration * 1000) || sliceDurationMs,
+					);
+					const partCursorSamples =
+						rawBlock.block.kind === "ui"
+							? sliceCursorSamplesForRange(
+									runtime.allCursorSamples,
+									rawBlock.block.startOffsetMs + sub.startOffsetMs,
+									rawBlock.block.startOffsetMs + sub.endOffsetMs,
+								)
+							: undefined;
+
+					const maxNarrationEndMs = sub.narrations.reduce(
+						(max, item) =>
+							Math.max(
+								max,
+								Math.max(
+									0,
+									Math.round(item.pending.relativeOffsetMs - sub.startOffsetMs),
+								) + item.rendered.durationMs,
+							),
+						0,
+					);
+					const paddedPartDurationMs = Math.max(rawPartDurationMs, maxNarrationEndMs);
+					const segmentId = `segment-${segmentKind}-${rawBlock.block.index}-part-${subIndex}`;
+
+					segments.push({
+						id: segmentId,
+						kind: segmentKind,
+						videoPath: partPath,
+						durationMs: paddedPartDurationMs,
+						...(partCursorSamples ? { cursorSamples: partCursorSamples } : {}),
+					});
+
+					for (const item of sub.narrations) {
+						const localOffset = Math.max(
+							0,
+							Math.round(item.pending.relativeOffsetMs - sub.startOffsetMs),
+						);
+						const clampedOffset = Math.min(localOffset, paddedPartDurationMs);
+						narrations.push({
+							id: item.pending.id,
+							startMs: timelineCursorMs + clampedOffset,
+							durationMs: item.rendered.durationMs,
+							audioPath: item.rendered.path,
+							text: item.rendered.spokenText,
+							segmentId,
+							segmentTimings: item.rendered.segments.map((seg) => ({
+								text: seg.text,
+								startMs: seg.startMs,
+								endMs: seg.endMs,
+							})),
+						});
+					}
+
+					timelineCursorMs += paddedPartDurationMs;
 				}
 			}
 		}
